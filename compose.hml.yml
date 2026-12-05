@@ -14,3 +14,4 @@ services:
       - ./db/postgres/001_hml.sql:/docker-entrypoint-initdb.d/001_hml.sql:ro
       - ./db/postgres/002_runtime.sql:/docker-entrypoint-initdb.d/002_runtime.sql:ro
       - ./db/postgres/003_reports.sql:/docker-entrypoint-initdb.d/003_reports.sql:ro
+      - ./db/postgres/004_adjustments.sql:/docker-entrypoint-initdb.d/004_adjustments.sql:ro

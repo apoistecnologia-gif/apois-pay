@@ -5,6 +5,7 @@ import {Conflict,Missing} from './store.mjs';
 import {simulate,normalizeEvent,transition,resolveEvidenceState} from './financial.mjs';
 import {reconcile} from './reconciliation.mjs';
 import {reportInput,compareReport,receivables,emptyCounts} from './reports.mjs';
+import {adjustmentInput,adjustmentCheck,adjustmentSummary} from './adjustments.mjs';
 const hash=x=>createHash('sha256').update(JSON.stringify(x)).digest('hex');
 const roles=new Set(['driver','merchant','courier','platform']);
 const row=async(c,sql,args=[])=> (await c.query(sql,args)).rows[0];
@@ -50,8 +51,30 @@ export async function openPostgresStore({password,port=55432}={}){
     const updated=await row(c,'UPDATE operations SET state=$2,provider_reference=$3,updated_at=now() WHERE id=$1 RETURNING *',[r.id,next,providerRef]);
     await audit(c,'simulation.'+next,r.id);return updated;
   };
-  try{await tx(c=>c.query('SELECT id FROM operations LIMIT 0'));}catch(e){await pool.end();throw e;}
+  async function adjustments(c,id){
+    const r=await row(c,"SELECT COALESCE(SUM(amount_cents) FILTER(WHERE type='refund'),0) AS refunds,COALESCE(SUM(amount_cents) FILTER(WHERE type='chargeback'),0) AS chargebacks,count(*) AS n FROM simulated_adjustments WHERE operation_id=$1",[id]);
+    return adjustmentSummary(Number(r.refunds),Number(r.chargebacks),Number(r.n));
+  }
+  try{await tx(async c=>{await c.query('SELECT id FROM operations LIMIT 0');await c.query('SELECT adjustment_id FROM simulated_adjustments LIMIT 0');});}catch(e){await pool.end();throw e;}
   return {
+    recordAdjustment(input){
+      const {data,fingerprint}=adjustmentInput(input);
+      return tx(async c=>{
+        await lock(c,'adjustment:simulator:'+data.adjustmentId);
+        const old=await row(c,'SELECT * FROM simulated_adjustments WHERE adjustment_id=$1',[data.adjustmentId]);
+        if(old){if(old.fingerprint!==fingerprint)throw new Conflict('Ajuste reutilizado com outros dados');return {...old.result,replayed:true};}
+        const r=await row(c,'SELECT * FROM operations WHERE reference=$1 FOR UPDATE',[data.operationReference]);if(!r)throw new Missing('Operação não encontrada');
+        adjustmentCheck(await serialize(c,r),stateOut(r),await adjustments(c,r.id),data,Conflict);
+        const result={...data,operationId:r.id,state:'manual_review',mode:'simulation_only',custody:false,replayed:false};
+        await c.query('INSERT INTO simulated_adjustments(adjustment_id,operation_id,type,amount_cents,fingerprint,result) VALUES($1,$2,$3,$4,$5,$6::jsonb)',[data.adjustmentId,r.id,data.type,data.amountCents,fingerprint,JSON.stringify(result)]);
+        await setState(c,r,'manual_review');
+        await audit(c,'simulation.adjustment_recorded',r.id);return result;
+      });
+    },
+    listAdjustments(id,after=''){
+      if(after!=='')identifier(after,'cursor');
+      return tx(async c=>{const r=await operationRow(c,id,true);return {summary:await adjustments(c,r.id),items:(await c.query('SELECT result,created_at FROM simulated_adjustments WHERE operation_id=$1 AND adjustment_id>$2 ORDER BY adjustment_id LIMIT 100',[r.id,after])).rows.map(x=>({...x.result,createdAt:iso(x.created_at)}))};});
+    },
     importReport(input){
       const {reportId,evidence,fingerprint}=reportInput(input);
       return tx(async c=>{
@@ -71,7 +94,7 @@ export async function openPostgresStore({password,port=55432}={}){
         const r=await operationRow(c,id,true),counts=emptyCounts();
         const groups=(await c.query("SELECT result->'comparison'->>'result' AS category,count(*) AS n FROM settlement_reports WHERE operation_id=$1 GROUP BY category",[r.id])).rows;
         for(const x of groups){counts[x.category]=Number(x.n);counts.total+=Number(x.n);}
-        return receivables(await serialize(c,r),stateOut(r),counts);
+        return receivables(await serialize(c,r),stateOut(r),counts,await adjustments(c,r.id));
       });
     },
     listReports(id,after=''){
@@ -136,7 +159,7 @@ export async function openPostgresStore({password,port=55432}={}){
         if(!r.provider_reference||r.provider_reference!==evidence.providerReference)throw new Conflict('Referência PSP não vinculada');
         const comparison=reconcile(await serialize(c,r),evidence),next=resolveEvidenceState(r.state,evidence,comparison);
         const updated=await setState(c,r,next);
-        const result={...stateOut(updated),comparison,replayed:false};
+        const result={...stateOut(updated),comparison,evidence,replayed:false};
         await c.query("INSERT INTO evidence(provider,event_id,operation_id,fingerprint,result) VALUES('simulator',$1,$2,$3,$4::jsonb)",[eventId,r.id,fingerprint,JSON.stringify(result)]);
         await audit(c,'simulation.evidence',r.id);return result;
       });

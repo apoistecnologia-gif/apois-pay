@@ -5,6 +5,7 @@ import {reconcile} from './reconciliation.mjs';
 import {normalizeEvent} from './evidence.mjs';
 export {normalizeEvent} from './evidence.mjs';
 import {reportInput,compareReport,receivables,emptyCounts} from './reports.mjs';
+import {adjustmentInput,adjustmentCheck,adjustmentSummary} from './adjustments.mjs';
 export const transitions=Object.freeze({queued:Object.freeze(['pending']),pending:Object.freeze(['settled','failed','manual_review']),settled:Object.freeze(['manual_review']),failed:Object.freeze(['manual_review']),manual_review:Object.freeze([])});
 export function transition(from,to){
   if(from===to&&Object.hasOwn(transitions,from))return from;
@@ -32,6 +33,15 @@ export function installFinancial(db,{tx,audit,serialize,Conflict,Missing}){
     CREATE INDEX IF NOT EXISTS settlement_report_operation ON settlement_reports(operation_id,report_id);
     CREATE TRIGGER IF NOT EXISTS settlement_reports_no_update BEFORE UPDATE ON settlement_reports BEGIN SELECT RAISE(ABORT,'report append only'); END;
     CREATE TRIGGER IF NOT EXISTS settlement_reports_no_delete BEFORE DELETE ON settlement_reports BEGIN SELECT RAISE(ABORT,'report append only'); END;
+    CREATE TABLE IF NOT EXISTS simulated_adjustments(
+      adjustment_id TEXT PRIMARY KEY, operation_id TEXT NOT NULL REFERENCES financial_states(operation_id),
+      type TEXT NOT NULL CHECK(type IN ('refund','chargeback')), amount_cents INTEGER NOT NULL CHECK(amount_cents>0 AND amount_cents<=9007199254740991),
+      fingerprint TEXT NOT NULL,result TEXT NOT NULL,created_at TEXT NOT NULL);
+    CREATE INDEX IF NOT EXISTS adjustment_operation ON simulated_adjustments(operation_id,adjustment_id);
+    CREATE TRIGGER IF NOT EXISTS adjustment_no_update BEFORE UPDATE ON simulated_adjustments BEGIN SELECT RAISE(ABORT,'adjustment append only'); END;
+    CREATE TRIGGER IF NOT EXISTS adjustment_no_delete BEFORE DELETE ON simulated_adjustments BEGIN SELECT RAISE(ABORT,'adjustment append only'); END;
+    CREATE TRIGGER IF NOT EXISTS events_no_update BEFORE UPDATE ON financial_events BEGIN SELECT RAISE(ABORT,'event append only'); END;
+    CREATE TRIGGER IF NOT EXISTS events_no_delete BEFORE DELETE ON financial_events BEGIN SELECT RAISE(ABORT,'event append only'); END;
   `);
   const now=()=>new Date().toISOString();
   const state=id=>db.prepare('SELECT * FROM financial_states WHERE operation_id=?').get(id);
@@ -57,7 +67,29 @@ export function installFinancial(db,{tx,audit,serialize,Conflict,Missing}){
     }
     return out;
   }
+  function adjustments(id){
+    const r=db.prepare("SELECT COALESCE(SUM(CASE WHEN type='refund' THEN amount_cents ELSE 0 END),0) AS refunds,COALESCE(SUM(CASE WHEN type='chargeback' THEN amount_cents ELSE 0 END),0) AS chargebacks,count(*) AS n FROM simulated_adjustments WHERE operation_id=?").get(id);
+    return adjustmentSummary(r.refunds,r.chargebacks,r.n);
+  }
   return {
+    recordAdjustment(input){
+      const {data,fingerprint}=adjustmentInput(input);
+      return tx(()=>{
+        const old=db.prepare('SELECT * FROM simulated_adjustments WHERE adjustment_id=?').get(data.adjustmentId);
+        if(old){if(old.fingerprint!==fingerprint)throw new Conflict('Ajuste reutilizado com outros dados');return {...JSON.parse(old.result),replayed:true};}
+        const row=byRef(data.operationReference);if(!row)throw new Missing('Operação não encontrada');
+        const op=serialize(row),financial=getFinancial(op.id);
+        adjustmentCheck(op,financial,adjustments(op.id),data,Conflict);
+        setState(op.id,'manual_review');
+        const result={...data,operationId:op.id,state:'manual_review',mode:'simulation_only',custody:false,replayed:false};
+        db.prepare('INSERT INTO simulated_adjustments VALUES(?,?,?,?,?,?,?)').run(data.adjustmentId,op.id,data.type,data.amountCents,fingerprint,JSON.stringify(result),now());
+        audit('simulation.adjustment_recorded',op.id);return result;
+      });
+    },
+    listAdjustments(id,after=''){
+      if(after!=='')identifier(after,'cursor');
+      return tx(()=>{getFinancial(id);return {summary:adjustments(id),items:db.prepare('SELECT result,created_at FROM simulated_adjustments WHERE operation_id=? AND adjustment_id>? ORDER BY adjustment_id LIMIT 100').all(id,after).map(x=>({...JSON.parse(x.result),createdAt:x.created_at}))};});
+    },
     importReport(input){
       const {reportId,evidence,fingerprint}=reportInput(input);
       return tx(()=>{
@@ -72,7 +104,7 @@ export function installFinancial(db,{tx,audit,serialize,Conflict,Missing}){
         return result;
       });
     },
-    getReceivables(id){return tx(()=>receivables(operation(id),getFinancial(id),counts(id)));},
+    getReceivables(id){return tx(()=>receivables(operation(id),getFinancial(id),counts(id),adjustments(id)));},
     listReports(id,after=''){
       if(after!=='')identifier(after,'cursor');
       return tx(()=>{getFinancial(id);return db.prepare('SELECT report_id,result,created_at FROM settlement_reports WHERE operation_id=? AND report_id>? ORDER BY report_id LIMIT 100').all(id,after).map(x=>({reportId:x.report_id,createdAt:x.created_at,comparison:JSON.parse(x.result).comparison,evidence:JSON.parse(x.result).evidence}));});
@@ -106,7 +138,7 @@ export function installFinancial(db,{tx,audit,serialize,Conflict,Missing}){
         const comparison=reconcile(op,evidence);
         const next=resolveEvidenceState(s.state,evidence,comparison);
         if(next!==s.state)setState(op.id,next);
-        const result={...getFinancial(op.id),comparison,replayed:false};
+        const result={...getFinancial(op.id),comparison,evidence,replayed:false};
         db.prepare('INSERT INTO financial_events(event_id,operation_id,fingerprint,result,created_at) VALUES(?,?,?,?,?)').run(eventId,op.id,fingerprint,JSON.stringify(result),now());
         audit('simulation.evidence',op.id);
         return result;

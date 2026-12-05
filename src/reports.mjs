@@ -20,8 +20,8 @@ export function reportStatus(state,counts){
   if(state==='failed'&&counts.matched)return 'manual_review';
   return counts.total?'pending':'not_reported';
 }
-export function receivables(op,financial,counts){
+export function receivables(op,financial,counts,adjustments){
   const reconciliation=reportStatus(financial.state,counts);
-  return {operationId:op.id,reference:op.reference,kind:op.kind,currency:'BRL',state:financial.state,reconciliation,reportCount:counts.total,mode:'simulation_only',custody:false,items:op.allocations.map(a=>({...a,classification:'expected_only'}))};
+  return {operationId:op.id,reference:op.reference,kind:op.kind,currency:'BRL',state:financial.state,reconciliation,reportCount:counts.total,adjustments,mode:'simulation_only',custody:false,items:op.allocations.map(a=>({...a,classification:'expected_only'}))};
 }
 export function emptyCounts(){return {total:0,matched:0,divergent:0,pending:0,manual_review:0};}

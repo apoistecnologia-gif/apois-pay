@@ -15,3 +15,5 @@ A API escuta somente 127.0.0.1:3215 por padrão. Use dados fictícios. O arquivo
 Não há deploy, PSP integrado, dinheiro real nem API pública. O painel local somente leitura está em /admin. Para PostgreSQL descartável, veja HML-0.3.md. Consulte ARCHITECTURE.md para o contrato e as lacunas.
 
 Para MFA, recebíveis, relatórios e cliente de backend, consulte HML-0.4.md.
+
+Para ajustes fictícios e migração 004, consulte HML-0.5.md.

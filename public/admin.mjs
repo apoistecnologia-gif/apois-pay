@@ -1,5 +1,5 @@
 const el=id=>document.getElementById(id);
-let key='',items=[],cursor='',generation=0,detailGeneration=0,selected='',reportCursor='';
+let key='',items=[],cursor='',generation=0,detailGeneration=0,selected='',reportCursor='',adjustmentCursor='';
 const money=c=>new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL'}).format(c/100);
 const labels={queued:'Na fila',pending:'Pendente',settled:'Liquidado simulado',failed:'Falha',manual_review:'Revisão manual',not_reported:'Sem relatório',matched_simulated:'Correspondente (simulado)',matched:'Correspondente',divergent:'Divergente'};
 const kinds={ride:'Corrida',delivery:'Entrega',subscription:'Mensalidade'};
@@ -25,7 +25,7 @@ function render(){
   el('review').textContent=key?String(items.filter(x=>x.state==='manual_review').length):'—';
   el('next').disabled=!key||items.length!==100;
 }
-function closeDetail(){detailGeneration++;selected='';reportCursor='';el('detail').hidden=true;el('allocations').replaceChildren();el('reports').replaceChildren();}
+function closeDetail(){detailGeneration++;selected='';reportCursor='';adjustmentCursor='';el('adjustments').replaceChildren();el('adjustmentSummary').textContent='';el('moreAdjustments').disabled=true;el('detail').hidden=true;el('allocations').replaceChildren();el('reports').replaceChildren();}
 function disconnect(message='Não conectado'){
   const old=key;generation++;key='';items=[];cursor='';el('token').value='';el('otp').value='';el('status').textContent=message;closeDetail();render();
   if(old.startsWith('session_'))request('/v1/admin/session',{method:'DELETE'},old).catch(()=>{});
@@ -59,6 +59,13 @@ async function listReports(id,run,after=''){
   }
   reportCursor=data.items.at(-1)?.reportId??'';el('moreReports').disabled=data.items.length!==100;
 }
+async function listAdjustments(id,run,after=''){
+  const data=await request('/v1/adjustments/'+encodeURIComponent(id)+'?after='+encodeURIComponent(after));
+  if(run!==detailGeneration)return;
+  el('adjustmentSummary').textContent='Estornos: '+money(data.summary.refundCents)+' · Chargebacks: '+money(data.summary.chargebackCents)+' · '+data.summary.count+' registro(s) · sem execução real';
+  for(const a of data.items){const li=document.createElement('li');li.textContent=(a.type==='refund'?'Estorno':'Chargeback')+' · '+money(a.amountCents)+' · '+a.adjustmentId+' · '+a.createdAt;el('adjustments').append(li);}
+  adjustmentCursor=data.items.at(-1)?.adjustmentId??'';el('moreAdjustments').disabled=data.items.length!==100;
+}
 async function details(id){
   closeDetail();selected=id;const run=++detailGeneration;el('detail').hidden=false;el('detailStatus').textContent='Consultando…';el('moreReports').disabled=true;
   try{
@@ -67,7 +74,7 @@ async function details(id){
     el('detailTitle').textContent='Recebíveis previstos · '+data.reference;
     el('detailStatus').textContent=(labels[data.reconciliation]??data.reconciliation)+' · '+data.reportCount+' relatório(s) · sem custódia';
     for(const a of data.items){const tr=document.createElement('tr');for(const v of [a.recipientId,money(a.grossCents),money(a.feeCents),money(a.netCents)])cell(tr,v);el('allocations').append(tr);}
-    await listReports(id,run);
+    await Promise.all([listReports(id,run),listAdjustments(id,run)]);
   }catch{if(run===detailGeneration)el('detailStatus').textContent='Não foi possível consultar os detalhes.';}
 }
 el('connect').addEventListener('click',connect);
@@ -78,3 +85,5 @@ el('next').addEventListener('click',()=>load(cursor));
 el('closeDetail').addEventListener('click',closeDetail);
 el('moreReports').addEventListener('click',()=>{const id=selected,run=detailGeneration;el('moreReports').disabled=true;listReports(id,run,reportCursor).catch(()=>{if(run===detailGeneration)el('detailStatus').textContent='Falha ao consultar próxima página.';});});
 render();
+
+el('moreAdjustments').addEventListener('click',()=>{const id=selected,run=detailGeneration;el('moreAdjustments').disabled=true;listAdjustments(id,run,adjustmentCursor).catch(()=>{if(run===detailGeneration)el('detailStatus').textContent='Falha ao consultar ajustes.';});});

@@ -23,10 +23,11 @@ function parse(raw){
   return data;
 }
 async function body(req){return parse(await rawBody(req));}
-export function makeServer({store,token,tokens,webhookKey,reportKey,adminTotpSecret,rateLimit=600,loginLimit=5}){
+export function makeServer({store,token,tokens,webhookKey,reportKey,adjustmentKey,adminTotpSecret,rateLimit=600,loginLimit=5}){
   const auth=authenticate(tokens??{admin:token});
   if(webhookKey){secret(webhookKey);if(Object.values(tokens??{admin:token}).includes(webhookKey))throw new Error('Segredo webhook deve ser distinto');}
   if(reportKey){secret(reportKey);if([webhookKey,...Object.values(tokens??{admin:token})].includes(reportKey))throw new Error('Segredo de relatório deve ser distinto');}
+  if(adjustmentKey){secret(adjustmentKey);if([webhookKey,reportKey,...Object.values(tokens??{admin:token})].includes(adjustmentKey))throw new Error('Segredo de ajuste deve ser distinto');}
   const sessions=adminTotpSecret?adminSessions(adminTotpSecret):null;
   const allow=fixedWindowLimiter({limit:rateLimit,windowMs:60000});
   const loginAllow=fixedWindowLimiter({limit:loginLimit,windowMs:60000});
@@ -56,6 +57,12 @@ export function makeServer({store,token,tokens,webhookKey,reportKey,adminTotpSec
         if(!verifySignature({key:reportKey,timestamp:req.headers['x-apois-timestamp'],sig:req.headers['x-apois-signature'],raw}))return send(res,401,{error:'Assinatura inválida'});
         return send(res,200,await store.importReport(parse(raw)));
       }
+      if(m==='POST'&&p==='/v1/adjustments/simulator'){
+        if(!adjustmentKey)return send(res,404,{error:'Ajustes desabilitados'});
+        const raw=await rawBody(req);
+        if(!verifySignature({key:adjustmentKey,timestamp:req.headers['x-apois-timestamp'],sig:req.headers['x-apois-signature'],raw}))return send(res,401,{error:'Assinatura inválida'});
+        return send(res,200,await store.recordAdjustment(parse(raw)));
+      }
       const header=req.headers.authorization;
       const baseRole=auth(header);
       if(p==='/v1/admin/session'&&m==='POST'){
@@ -71,6 +78,10 @@ export function makeServer({store,token,tokens,webhookKey,reportKey,adminTotpSec
       if(p==='/v1/admin/session'&&m==='DELETE'){
         if(role!=='admin'||!sessions?.valid(header))return denied(res);
         sessions.revoke(header);return send(res,200,{revoked:true});
+      }
+      if(m==='GET'&&p.startsWith('/v1/adjustments/')&&p.split('/').length===4&&p.split('/').at(-1)){
+        if(!['admin','auditor'].includes(role))return denied(res);
+        return send(res,200,await store.listAdjustments(p.split('/').at(-1),url.searchParams.get('after')??''));
       }
       if(m==='GET'&&p.startsWith('/v1/receivables/')&&p.split('/').length===4&&p.split('/').at(-1)){
         const id=p.split('/').at(-1),op=await store.get(id);
@@ -115,7 +126,7 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
   const port=Number(process.env.PORT||3215);
   if(!Number.isInteger(port)||port<1||port>65535)throw new Error('Porta inválida');
   const tokens=Object.fromEntries(Object.entries({admin:token,rides:process.env.APOIS_PAY_RIDES_TOKEN,deliveries:process.env.APOIS_PAY_DELIVERIES_TOKEN,billing:process.env.APOIS_PAY_BILLING_TOKEN,auditor:process.env.APOIS_PAY_AUDITOR_TOKEN}).filter(([,v])=>v));
-  const server=makeServer({store,tokens,webhookKey:process.env.APOIS_PAY_SIMULATOR_WEBHOOK_KEY,reportKey:process.env.APOIS_PAY_SIMULATOR_REPORT_KEY,adminTotpSecret:process.env.APOIS_PAY_ADMIN_TOTP_HEX});
+  const server=makeServer({store,tokens,webhookKey:process.env.APOIS_PAY_SIMULATOR_WEBHOOK_KEY,reportKey:process.env.APOIS_PAY_SIMULATOR_REPORT_KEY,adjustmentKey:process.env.APOIS_PAY_SIMULATOR_ADJUSTMENT_KEY,adminTotpSecret:process.env.APOIS_PAY_ADMIN_TOTP_HEX});
   server.listen(port,'127.0.0.1',()=>console.log('APOIS PAY local, somente simulação, porta '+port));
   for(const signal of ['SIGINT','SIGTERM'])process.once(signal,()=>server.close(async()=>{await store.close();process.exit(0);}));
 }

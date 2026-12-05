@@ -69,3 +69,33 @@ test('PostgreSQL real: recebíveis e extrato separado, divergência persistente'
     assert.equal((await s.listReports(op.id))[0].evidence.grossCents,2000);
   }finally{await s.close();}
 });
+
+test('PostgreSQL real: ajustes concorrentes, teto bruto, replay e trilha imutável', {skip:!enabled},async()=>{
+  const s=await openPostgresStore({password:process.env.APOIS_PAY_HML_APP_PASSWORD});
+  try{
+    const op=(await s.create({reference:'pg-adjust-ride',kind:'ride',totalCents:1500,feeCents:15,feePayerId:'pg-fake-driver',recipients:[{id:'pg-fake-driver',role:'driver',grossCents:1500}]},'pg-adjust-key')).operation;
+    await s.drain();
+    await s.ingest({eventId:'pg-adjust-settlement',evidence:{...simulate(op),status:'settled',allocations:[{recipientId:'pg-fake-driver',netCents:1485}]}});
+    const a={adjustmentId:'pg-adjust-1',operationReference:op.reference,providerReference:'sim-'+op.id,type:'refund',amountCents:1000,currency:'BRL'};
+    const b={...a,adjustmentId:'pg-adjust-2',type:'chargeback'};
+    const results=await Promise.allSettled([s.recordAdjustment(a),s.recordAdjustment(b)]);
+    assert.equal(results.filter(x=>x.status==='fulfilled').length,1);
+    assert.ok(results.find(x=>x.status==='rejected').reason instanceof Conflict);
+    const accepted=results[0].status==='fulfilled'?a:b;
+    assert.equal((await s.recordAdjustment(accepted)).replayed,true);
+    await s.recordAdjustment({...a,adjustmentId:'pg-adjust-3',amountCents:500});
+    const data=await s.listAdjustments(op.id);
+    assert.equal(data.summary.totalCents,1500);assert.equal(data.summary.count,2);
+    assert.equal((await s.getReceivables(op.id)).reconciliation,'manual_review');
+    assert.equal((await s.get(op.id)).netCents,1485);
+    const {Pool}=await import('pg');
+    const pool=new Pool({host:'127.0.0.1',port:55432,database:'apois_pay_hml',user:'apois_pay_app',password:process.env.APOIS_PAY_HML_APP_PASSWORD});
+    const c=await pool.connect();
+    try{
+      await c.query('SET ROLE apois_pay_runtime');
+      await assert.rejects(c.query('DELETE FROM apois_pay_hml.simulated_adjustments'),e=>e.code==='42501');
+      await assert.rejects(c.query('UPDATE apois_pay_hml.evidence SET result=result'),e=>e.code==='42501');
+      await assert.rejects(c.query("INSERT INTO apois_pay_hml.simulated_adjustments(adjustment_id,operation_id,type,amount_cents,fingerprint,result) VALUES('overflow',$1,'refund',1,repeat('a',64),'{}')",[op.id]),e=>e.code==='P0001');
+    }finally{c.release();await pool.end();}
+  }finally{await s.close();}
+});

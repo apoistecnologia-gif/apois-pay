@@ -29,3 +29,6 @@ Ver HML-0.3.md para rotas, perfis, simulação e limites. A API continua local e
 
 ## Extensão 0.4
 Consultar HML-0.4.md: projeção de recebíveis, relatórios independentes simulados, MFA local, contrato backend e backup/restore sintético.
+
+## Extensão 0.5
+Consultar HML-0.5.md para eventos independentes de ajuste, proteção de principal e revisão manual. Sem devoluções automáticas.
