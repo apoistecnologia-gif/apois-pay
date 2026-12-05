@@ -26,6 +26,9 @@ test('API: monitoramento global restrito e cotação por modalidade',async t=>{
   const root='http://127.0.0.1:'+server.address().port;
   const req=(path,role,data)=>fetch(root+path,{method:data?'POST':'GET',headers:{Authorization:'Bearer '+keys[role],...(data?{'Content-Type':'application/json'}:{})},...(data?{body:JSON.stringify(data)}:{})});
   assert.equal((await req('/v1/monitoring','rides')).status,403);
+  assert.equal((await req('/v1/providers/readiness','rides')).status,403);
+  const readiness=await (await req('/v1/providers/readiness','auditor')).json();
+  assert.equal(readiness.items.length,3);assert.ok(readiness.items.every(x=>!x.productionEnabled&&!x.externalWrites&&!x.authenticatedTest));
   const res=await req('/v1/monitoring','auditor');assert.equal(res.status,200);const m=await res.json();
   assert.equal(m.byKind.ride.grossCents,'1500');assert.equal(m.queue.pending,1);assert.ok(m.queue.oldestCreatedAt);
   assert.equal((await req('/v1/tariffs/preview','deliveries',{operation:op,tariff})).status,403);
@@ -48,4 +51,23 @@ test('Asaas: somente endpoint oficial sandbox de status; nenhuma chamada real',a
   assert.equal(reader.create,undefined);
   const invalid=createAsaasSandboxReader({enabled:true,apiKey,fetchImpl:async()=>new Response('x'.repeat(5000))});
   await assert.rejects(invalid.status('pay_fake1'));
+});
+
+test('Asaas: consulta de split individual GET, identidade e status não verificado',async()=>{
+ const apiKey='test-sandbox-'+ 'a'.repeat(32);let calls=0;
+ const reader=createAsaasSandboxReader({enabled:true,apiKey,fetchImpl:async(url,opts)=>{
+   calls++;assert.match(url,/^https:\/\/api-sandbox\.asaas\.com\/v3\/payments\/splits\/(paid|received)\/split_fake1$/);
+   assert.equal(opts.method,'GET');assert.equal(opts.redirect,'error');assert.equal(opts.body,undefined);
+   return new Response(JSON.stringify({id:'split_fake1',status:'DONE',walletId:'must-not-return'}));
+ }});
+ await assert.rejects(reader.splitStatus('paid','../transfer'));
+ await assert.rejects(reader.splitStatus('other','split_fake1'));
+ assert.equal(calls,0);
+ for(const direction of ['paid','received']){
+   const result=await reader.splitStatus(direction,'split_fake1');
+   assert.equal(result.status,'DONE');assert.equal(result.evidenceTrust,'unverified');assert.equal(result.walletId,undefined);assert.equal(result.custody,false);
+ }
+ assert.equal(calls,2);
+ const wrong=createAsaasSandboxReader({enabled:true,apiKey,fetchImpl:async()=>new Response(JSON.stringify({id:'other',status:'DONE'}))});
+ await assert.rejects(wrong.splitStatus('paid','split_fake1'));
 });

@@ -25,3 +25,5 @@ Não inferir liquidação a partir de uma cobrança aprovada, callback do client
 - Análise jurídica/contábil e aprovação antes da produção.
 
 Usar Getnet/Safe2Pay ou outro fornecedor somente após checar documentação oficial vigente e proposta comercial. Não pressupor que a conta APOIS tenha todos os recursos habilitados.
+
+RC1: inventário conservador GET /v1/providers/readiness para admin/auditor, sem chamadas externas. Asaas leitor de status de cobrança e split individual GET somente sandbox fixo, com opt-in explícito; resposta não verificada nunca entra na máquina de estados. Getnet/Safe2Pay bloqueados; nenhuma escrita implementada. Dados e credenciais reais proibidos em HML.

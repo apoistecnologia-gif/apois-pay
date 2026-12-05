@@ -9,6 +9,7 @@ import {adminSessions,fixedWindowLimiter} from './admin-security.mjs';
 import {operatorSessions} from './operator-security.mjs';
 import {withActor} from './audit-context.mjs';
 import {hmlConfig} from './hml-config.mjs';
+import {providerReadiness} from './provider-readiness.mjs';
 import {readFileSync} from 'node:fs';
 import {pathToFileURL} from 'node:url';
 import {InputError,calculateSplit} from './split.mjs';
@@ -119,6 +120,13 @@ export function makeServer({store,token,tokens,webhookKey,reportKey,adjustmentKe
         if(!['admin','auditor'].includes(role))return denied(res);
         return send(res,200,await store.listAdjustments(p.split('/').at(-1),url.searchParams.get('after')??''));
       }
+      if(m==='GET'&&/^\/v1\/receivables-by-reference\/(ride|delivery|subscription):[a-f0-9]{64}$/.test(p)){
+        const reference=p.split('/').at(-1),kind=reference.split(':')[0];
+        if(!mayKind(role,kind))return inaccessible();
+        const op=await store.getByReference(reference);
+        if(op.kind!==kind||!mayKind(role,op.kind))return inaccessible();
+        return send(res,200,await store.getReceivables(op.id));
+      }
       if(m==='GET'&&p.startsWith('/v1/receivables/')&&p.split('/').length===4&&p.split('/').at(-1)){
         const id=p.split('/').at(-1),op=await store.get(id);
         return mayKind(role,op.kind)?send(res,200,await store.getReceivables(id)):inaccessible();
@@ -163,6 +171,7 @@ export function makeServer({store,token,tokens,webhookKey,reportKey,adjustmentKe
           const result=await store.recordReview(id,await body(req));return send(res,result.replayed?200:201,result);
         }
       }
+      if(m==='GET'&&p==='/v1/providers/readiness')return ['admin','auditor'].includes(role)?send(res,200,{items:providerReadiness(),mode:'simulation_only'}):denied(res);
       if(m==='GET'&&p==='/v1/monitoring')return ['admin','auditor'].includes(role)?send(res,200,{...await store.monitoring(),worker:worker?.status()??{enabled:false,mode:'simulation_only'}}):denied(res);
       if(m==='GET'&&/^\/v1\/ledger\/[^/]+$/.test(p)){
         if(!['admin','auditor'].includes(role))return denied(res);

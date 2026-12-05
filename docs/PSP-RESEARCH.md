@@ -16,3 +16,6 @@ Prioridade de investigação: Getnet e Safe2Pay, sem exclusividade. Antes de hab
 
 ## 0.6 — Asaas
 Endpoint oficial https://docs.asaas.com/reference/retrieve-status-of-a-payment e ambientes https://docs.asaas.com/reference/comece-por-aqui. Implementação somente GET de status no host sandbox fixo, sem ligação à máquina de estados; transporte simulado em CI, nenhuma chave usada.
+
+## RC1 — revisão de endpoints de leitura
+Asaas: https://docs.asaas.com/reference/recuperar-um-unico-split-pago e https://docs.asaas.com/reference/recuperar-um-unico-split-recebido documentam GET de split individual no host sandbox. O evento PAYMENT_SPLIT_DONE é por split, não prova sozinho a liquidação de toda cobrança. Leitor retorna apenas ID/status não verificado; formato de resposta ainda depende de teste autenticado. Safe2Pay: https://developers.safe2pay.com.br/reference/autentica%C3%A7%C3%A3o reconfirma host compartilhado e indisponibilidade de Pix sandbox. Getnet: https://docs.globalgetnet.com/en/products/online-payments/marketplace-api?doc=split-statement e https://docs.globalgetnet.com/en/products/online-payments/marketplace-api?doc=split-settlement distinguem extrato e crédito ao seller. Sem acesso marketplace confirmado, permanece bloqueado.

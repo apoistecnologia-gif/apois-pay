@@ -21,6 +21,11 @@ async function exercise(s){
   const rr={actorId:'hml-db-passenger',rideId:'hml-db-ride',totalCents:1},dr={actorId:'hml-db-customer',orderId:'hml-db-order',totalCents:1};
   await assert.rejects(ride(rr),e=>e.status===409);await assert.rejects(delivery(dr),e=>e.status===409);
   for(const id of ['hml-db-driver','hml-db-merchant','hml-db-courier'])await s.registerRecipientFinance({recipientId:id,version:2,status:'approved',reason:'fixture_verified'});
+  const auditBefore=(await s.listAudit()).length;
+  await assert.rejects(ride.inspect(rr),e=>e.status===404);
+  await assert.rejects(delivery.inspect(dr),e=>e.status===404);
+  assert.equal((await s.monitoring()).queue.pending,before.queue.pending);
+  assert.equal((await s.listAudit()).length,auditBefore);
   const [a,b]=await Promise.all([ride(rr),delivery(dr)]);
   const [ri,di]=await Promise.all([ride.inspect({...rr,operationId:b.operation.id}),delivery.inspect({...dr,operationId:a.operation.id})]);
   assert.equal(ri.operationId,a.operation.id);assert.equal(di.operationId,b.operation.id);assert.equal(ri.custody,false);assert.equal(di.custody,false);
@@ -35,6 +40,9 @@ async function exercise(s){
   await assert.rejects(delivery({...dr,orderId:'hml-db-missing'}));
   await s.registerRecipientFinance({recipientId:'hml-db-courier',version:3,status:'suspended',reason:'risk_review'});
   assert.equal((await delivery(dr)).replayed,true);
+  assert.equal((await delivery.inspect(dr)).operationId,b.operation.id);
+  const changed=rideBackend({mode,token:tokens.rides,port,loadRide:async id=>({...await db.loadRide(id),fare_amount_cents:9999})});
+  await assert.rejects(changed.inspect(rr),/Snapshot diverge/);
   const m=await s.monitoring();assert.equal(m.byKind.ride.count-before.byKind.ride.count,1);assert.equal(m.byKind.delivery.count-before.byKind.delivery.count,1);assert.equal(m.queue.pending-before.queue.pending,2);
   assert.equal(BigInt(m.byKind.ride.grossCents)-BigInt(before.byKind.ride.grossCents),1575n);
   assert.equal(BigInt(m.byKind.delivery.grossCents)-BigInt(before.byKind.delivery.grossCents),3725n);

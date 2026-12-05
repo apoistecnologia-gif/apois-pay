@@ -12,19 +12,31 @@ export function createHmlClient({kind,token,port=3215,timeoutMs=5000}){
     if(!res.ok){const e=new Error('APOIS PAY HML: HTTP '+res.status);e.status=res.status;throw e;}
     return res.json();
   }
-  return {
-    async submit(authorizedOrder){
+  function snapshot(authorizedOrder){
       // Caller must construct this from an authenticated server-side order, never from client-supplied amounts.
       exact(authorizedOrder,['orderId','totalCents','feeCents','feePayerId','recipients']);
       const orderId=identifier(authorizedOrder.orderId,'orderId');
       if(!orderId.startsWith('hml-')||!Array.isArray(authorizedOrder.recipients)||!authorizedOrder.recipients.every(r=>typeof r?.id==='string'&&r.id.startsWith('hml-')))fail('Identificadores sintéticos HML obrigatórios');
       const ref=kind+':'+createHash('sha256').update(orderId).digest('hex');
       const input=operationInput({kind,reference:ref,totalCents:authorizedOrder.totalCents,feeCents:authorizedOrder.feeCents,feePayerId:authorizedOrder.feePayerId,recipients:authorizedOrder.recipients});
-      const split=calculateSplit(input);
+      const split=calculateSplit(input);return {ref,input,split};
+  }
+  return {
+    async submit(authorizedOrder){
+      const {ref,input,split}=snapshot(authorizedOrder);
       const result=await req('/v1/operations','POST',input,ref);
       const op=result?.operation;
       if(typeof result?.replayed!=='boolean'||!op?.id||op?.reference!==ref||op.kind!==kind||op.status!=='calculated_only'||op.totalCents!==split.totalCents||op.feeCents!==split.feeCents||JSON.stringify(op.allocations)!==JSON.stringify(split.allocations))throw new Error('Resposta HML inconsistente');
       return {...result,mode:'simulation_only'};
+    },
+    async inspectOrder(authorizedOrder){
+      const {ref,split}=snapshot(authorizedOrder);
+      const data=await req('/v1/receivables-by-reference/'+ref);
+      if(data.reference!==ref||!data.operationId||data.mode!=='simulation_only'||data.custody!==false||data.kind!==kind||!Array.isArray(data.items))throw new Error('Resposta HML inconsistente');
+      const actual=data.items.map(({recipientId,role,grossCents,feeCents,netCents})=>({recipientId,role,grossCents,feeCents,netCents}));
+      const expected=split.allocations.map(({recipientId,role,grossCents,feeCents,netCents})=>({recipientId,role,grossCents,feeCents,netCents}));
+      if(JSON.stringify(actual)!==JSON.stringify(expected))throw new Error('Snapshot diverge da operação original');
+      return data;
     },
     async inspect(id){
       identifier(id);

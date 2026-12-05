@@ -225,6 +225,7 @@ export async function openPostgresStore({password,port=55432,requireFinancialPro
         return {replayed:false,operation:await serialize(c,op)};
       });
     },
+    getByReference(reference){identifier(reference,'reference');return tx(async c=>{const r=await row(c,'SELECT * FROM operations WHERE reference=$1',[reference]);if(!r)throw new Missing('Operação não encontrada');return serialize(c,r);},{snapshot:true});},
     get(id){return tx(async c=>serialize(c,await operationRow(c,id)));},
     getFinancial(id){return tx(async c=>stateOut(await operationRow(c,id)));},
     drain(){

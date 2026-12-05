@@ -97,6 +97,7 @@ export function openStore(path,{requireFinancialProfile=false}={}){
         return {replayed:false,operation:serialize({id,reference,created_at,payload})};
       });
     },
+    getByReference(reference){identifier(reference,'reference');const row=db.prepare('SELECT * FROM operations WHERE reference=?').get(reference);if(!row)throw new Missing('Operação não encontrada');return serialize(row);},
     get(id){
       identifier(id);const row=db.prepare('SELECT * FROM operations WHERE id=?').get(id);
       if(!row)throw new Missing('Operação não encontrada');return serialize(row);
