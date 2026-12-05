@@ -23,3 +23,6 @@ Separação de papéis e identidades de serviço, RBAC, TLS, rate limiting e pro
 
 ## Critérios de produção
 Contrato comercial compatível, credenciais sandbox e produção segregadas, testes de falhas/timeout e concorrência, assinatura/replay, reconciliação independente, chargebacks, estornos parciais, observabilidade, recuperação, auditoria de segurança e aprovação explícita. Não alterar sistemas ativos até homologar.
+
+## Extensão 0.3
+Ver HML-0.3.md para rotas, perfis, simulação e limites. A API continua local e SQLite; PostgreSQL isolado é fundação com smoke SQL, não substitui o repositório SQLite até a homologação do adaptador. O estado de cálculo original permanece imutável.

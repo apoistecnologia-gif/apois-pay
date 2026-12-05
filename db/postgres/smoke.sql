@@ -26,10 +26,10 @@ UPDATE operations SET state='pending',provider_reference='sim-fake';
 UPDATE operations SET state='settled';
 UPDATE outbox SET completed_at=now(),attempts=1;
 SET CONSTRAINTS ALL IMMEDIATE;
-DO $ BEGIN
+DO $$ BEGIN
   BEGIN
     UPDATE allocations SET gross_cents=1499;
     RAISE EXCEPTION 'Conservação indevida aceita' USING ERRCODE='XX000';
   EXCEPTION WHEN raise_exception THEN NULL; END;
-END $;
+END $$;
 ROLLBACK;
