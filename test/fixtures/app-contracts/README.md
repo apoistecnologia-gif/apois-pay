@@ -1,5 +1,5 @@
-# Immutable integration fixture provenance
-Exact source copies from lab/apois-pay-hml at:
-- APOIS Corridas (apois-superapp): 829daf737406a0f3fa9d3e9e21fafe1a00017f8b
-- APOIS Entregas (apois-entregas): 030ef44cd34da7774f3c37310505c65d047376a4
-Branch hml/apois-pay-contract-20261204 in each repository. Source client originally pinned to APOIS PAY 7e53b34ea436af44dbbb99ceca3856de7d2fffb5. These modules exercise real localhost API in test/app-backends.test.mjs with synthetic server snapshots and no private cross-repo checkout token. Refresh copies only after comparing source commits. Not production app endpoints or live database integration.
+# Contratos de laboratório RC1
+Cópias exatas dos módulos backend/index/pay-client de:
+- Corridas: apoistecnologia-gif/apois-superapp @ 218572f27c0564fe1bf71ef5d216a2aa7673f5f3
+- Entregas: apoistecnologia-gif/apois-entregas @ 2a2d0ba1eaa082f9cd3c178b7b0a6f29724a785c
+Branch hml/apois-pay-contract-20261204 em ambos. Cliente local reforçado, consulta vinculada à propriedade do snapshot, sem ID arbitrário. Não constitui integração em produção. A consulta pode criar operação simulada idempotentemente.

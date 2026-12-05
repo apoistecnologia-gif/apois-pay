@@ -10,10 +10,10 @@ import {createHmlClient} from '../src/client-hml.mjs';
 const keys={admin:'test-admin-'+ 'a'.repeat(32),rides:'test-rides-'+ 'b'.repeat(32),deliveries:'test-deliveries-'+ 'c'.repeat(32),auditor:'test-auditor-'+ 'd'.repeat(32),billing:'test-billing-'+ 'f'.repeat(32)};
 const hook='test-webhook-'+ 'e'.repeat(32),reportKey='test-report-'+ 'g'.repeat(32);
 const hex='3132333435363738393031323334353637383930';
-const input={reference:'hml04-ride',kind:'ride',totalCents:1500,feeCents:15,feePayerId:'fake-driver',recipients:[{id:'fake-driver',role:'driver',grossCents:1500}]};
+const input={reference:'hml04-ride',kind:'ride',totalCents:1500,feeCents:15,feePayerId:'hml-driver',recipients:[{id:'hml-driver',role:'driver',grossCents:1500}]};
 function setup(t){const s=openStore(':memory:');t.after(()=>s.close());return s;}
-function create(s){s.register({id:'fake-driver',role:'driver'});return s.create(input,'fake-key').operation;}
-const report=(op,reportId,patch={})=>({reportId,evidence:{...simulate(op),status:'settled',allocations:[{recipientId:'fake-driver',netCents:1485}],...patch}});
+function create(s){s.register({id:'hml-driver',role:'driver'});return s.create(input,'fake-key').operation;}
+const report=(op,reportId,patch={})=>({reportId,evidence:{...simulate(op),status:'settled',allocations:[{recipientId:'hml-driver',netCents:1485}],...patch}});
 test('recebíveis previstos: relatório separado, sem liquidação automática',t=>{
   const s=setup(t),op=create(s);
   assert.equal(s.getReceivables(op.id).reconciliation,'not_reported');
@@ -85,13 +85,13 @@ test('API bloqueia tentativas de login e aplica limite geral',async t=>{
   assert.equal((await req('/v1/overview',keys.auditor)).status,429);
 });
 test('contrato backend HML: Corridas, Entregas, Mensalidades e idempotência isolada',async t=>{
-  const s=setup(t);for(const [id,role] of [['fake-driver','driver'],['fake-merchant','merchant'],['fake-courier','courier'],['fake-platform','platform']])s.register({id,role});
+  const s=setup(t);for(const [id,role] of [['hml-driver','driver'],['hml-merchant','merchant'],['hml-courier','courier'],['hml-platform','platform']])s.register({id,role});
   const {port}=await start(t,s);
-  const orderId='same-order-identifier';
+  const orderId='hml-same-order-identifier';
   const scenarios=[
-    ['ride','rides',{orderId,totalCents:1500,feeCents:15,feePayerId:'fake-driver',recipients:input.recipients}],
-    ['delivery','deliveries',{orderId,totalCents:3000,feeCents:30,feePayerId:'fake-merchant',recipients:[{id:'fake-merchant',role:'merchant',grossCents:2500},{id:'fake-courier',role:'courier',grossCents:500}]}],
-    ['subscription','billing',{orderId,totalCents:9900,feeCents:0,feePayerId:'fake-platform',recipients:[{id:'fake-platform',role:'platform',grossCents:9900}]}]
+    ['ride','rides',{orderId,totalCents:1500,feeCents:15,feePayerId:'hml-driver',recipients:input.recipients}],
+    ['delivery','deliveries',{orderId,totalCents:3000,feeCents:30,feePayerId:'hml-merchant',recipients:[{id:'hml-merchant',role:'merchant',grossCents:2500},{id:'hml-courier',role:'courier',grossCents:500}]}],
+    ['subscription','billing',{orderId,totalCents:9900,feeCents:0,feePayerId:'hml-platform',recipients:[{id:'hml-platform',role:'platform',grossCents:9900}]}]
   ];
   const ids=[];
   for(const [kind,role,order] of scenarios){

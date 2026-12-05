@@ -6,3 +6,6 @@ Carga sintética: script local sem URL configurável, 400 requisições (200 ope
 Adaptadores: Asaas somente leitura sandbox, desativado por padrão, sem chamada autenticada; Getnet e Safe2Pay bloqueados. Não habilitar pagamentos externos. Nenhum novo PSP foi implementado nesta rodada. Consulte CONTINUITY-HML.md para bloqueios.
 
 Recuperação: cenários persistentes reabrem SQLite e pool PostgreSQL entre fila, drain e confirmação; verificam replay e conservação. Não simulam desligamento abrupto do host nem desastre de infraestrutura. Limite de corpo 16 KiB, rejeição de comprimento declarado excessivo, cabeçalhos anti-frame/no-referrer. Host restrito à interface local (não substitui firewall). Auditoria de prontidão em CONTINUITY-HML.md.
+
+## Contratos RC1 dos aplicativos
+Corridas e Entregas: código dos laboratórios copiado de commits fixados em test/fixtures/app-contracts/README.md. E2E strict com dois bancos de origem independentes: bloqueio antes da aprovação, habilitação, titularidade, consulta vinculada ao snapshot, 404 cruzado, replay histórico após suspensão e conservação. Consulta do laboratório realiza submit idempotente e pode criar uma operação fictícia. Ainda não há integração com banco ou rota ativa dos aplicativos, Pix real ou homologação PSP.

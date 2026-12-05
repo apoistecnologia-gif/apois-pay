@@ -21,7 +21,7 @@ export function decimalCents(value){
 // Simulation after completed delivery only; not a change to existing merchant manual settlement.
 export function createDeliveryHmlBackend({mode,loadOrder,client}){
   assertHml(mode,loadOrder,client);
-  return async function submitDelivery({actorId,orderId}){
+  async function submitDelivery({actorId,orderId}){
     hmlId(actorId);hmlId(orderId);
     const snapshot=await loadOrder(orderId),order=snapshot?.order,job=snapshot?.job;
     if(!order||order.id!==orderId||order.customer_user_id!==actorId)throw new Error('Pedido não autorizado');
@@ -30,5 +30,14 @@ export function createDeliveryHmlBackend({mode,loadOrder,client}){
     if(merchantId===courierId)throw new Error('Recebedores inválidos');
     const totalCents=decimalCents(order.total),courierCents=decimalCents(order.courier_earnings),merchantCents=cents(totalCents-courierCents);
     return client.submit({orderId,totalCents,feeCents:0,feePayerId:merchantId,recipients:[{id:merchantId,role:'merchant',grossCents:merchantCents},{id:courierId,role:'courier',grossCents:courierCents}]});
+  }
+  // Revalidate ownership and snapshot before querying; may create a simulated operation.
+  submitDelivery.inspect=async function(input){
+    if(typeof client.inspect!=='function')throw new Error('Consulta HML indisponível');
+    const result=await submitDelivery(input);
+    const data=await client.inspect(result.operation.id);
+    if(data.reference!==result.operation.reference)throw new Error('Referência HML inconsistente');
+    return data;
   };
+  return submitDelivery;
 }

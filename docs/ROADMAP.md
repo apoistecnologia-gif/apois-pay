@@ -55,3 +55,5 @@ Sem custódia, sem comissão por corrida ou entrega, mensalidades separadas, sem
 
 ## 1.0 RC de laboratório
 Configuração estrita CLI, carga sintética, recuperação após reinício e revisão de segurança. Não confundir RC com operação real; bloqueios externos mantidos.
+
+Contratos RC1: laboratórios dos dois apps atualizados; E2E de modo estrito com bancos sintéticos. Pendentes rotas e bancos HML reais autorizados e PSP externo.
