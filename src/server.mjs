@@ -181,10 +181,10 @@ export function makeServer({store,token,tokens,webhookKey,reportKey,adjustmentKe
       if(m==='POST'&&p==='/v1/providers/c6bank/fees-compare'){
         if(!['admin','auditor'].includes(role))return denied(res);
         const input=await body(req);exact(input,['row','feePercentage','feeAmount']);
-        const base=c6DocumentFeeExample().rows[input.row];
-        if(!Number.isInteger(input.row)||input.row<0||!base||typeof input.feePercentage!=='string'||typeof input.feeAmount!=='string'||!/^\d{1,3}(?:\.\d{1,8})?$/.test(input.feePercentage)||Number(input.feePercentage)>100||!/^\d{1,12}(?:\.\d{1,8})?$/.test(input.feeAmount))throw new InputError('Cenário fictício inválido');
-        const scenario={...base,feePercentage:input.feePercentage,feeAmount:input.feeAmount};
-        return send(res,200,{...compareSyntheticFeeRows(base,scenario),monetaryUnit:'unconfirmed',bankAuthenticated:false,amount:c6DocumentFeeExample().amount,base,scenario:{feePercentage:scenario.feePercentage,feeAmount:scenario.feeAmount}});
+        const example=c6DocumentFeeExample();
+        if(!Number.isInteger(input.row)||input.row<0||input.row>=example.rows.length||typeof input.feePercentage!=='string'||typeof input.feeAmount!=='string'||!/^\d{1,3}(?:\.\d{1,8})?$/.test(input.feePercentage)||Number(input.feePercentage)>100||!/^\d{1,12}(?:\.\d{1,8})?$/.test(input.feeAmount))throw new InputError('Cenário fictício inválido');
+        const base=example.rows[input.row],scenario={...base,feePercentage:input.feePercentage,feeAmount:input.feeAmount};
+        return send(res,200,{...compareSyntheticFeeRows(base,scenario),monetaryUnit:'unconfirmed',bankAuthenticated:false,amount:example.amount,base,scenario:{feePercentage:scenario.feePercentage,feeAmount:scenario.feeAmount}});
       }
       if(m==='GET'&&p==='/v1/providers/c6bank/catalog')return ['admin','auditor'].includes(role)?send(res,200,{items:c6Catalog,mode:'simulation_only'}):denied(res);
       if(m==='POST'&&p==='/v1/providers/c6bank/test-local'){
