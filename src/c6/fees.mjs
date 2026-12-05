@@ -31,3 +31,13 @@ export function compareSyntheticFeeRows(a,b){
  if(!a||!b||['product','brand','payment','installments','receivingPlan'].some(k=>a[k]!==b[k]))throw Error('Condições não comparáveis');
  return {mode:'simulated',contracted:false,feePercentageOrder:cmp(decimal(a.feePercentage),decimal(b.feePercentage)),feeAmountOrder:cmp(decimal(a.feeAmount),decimal(b.feeAmount))};
 }
+
+// Fixed illustrative C_07 values from pp. 23–24, not a live quote.
+export function c6DocumentFeeExample(){
+ const fee=(receiving_plan,total_fee_percentage,total_fee_amount,net_amount,gross_amount)=>({installment:1,receiving_plan,total_fee_percentage,total_fee_amount,net_amount,gross_amount});
+ const example={amount:1000,products:[{product_type:'C6PAY_LINK',brands:[{brand_name:'VISA',operations:[
+ {payment_type:'CREDIT',fees:[fee('D31','4.11','41.15','958.85','1042.9')]},
+ {payment_type:'DEBIT',fees:[fee('D1','1.92','19.25','980.75','1019.62')]}
+ ]}]}],pix:{total_fee_percentage:0,total_fee_amount:0,net_amount:1000,gross_amount:1000}};
+ return {...parseSyntheticFeeExample({mode:'simulated',example}),source:'C6 Developers v3.0 C_07, pp. 23–24',bankAuthenticated:false,commercialQuote:false};
+}
