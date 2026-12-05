@@ -39,3 +39,5 @@ Sem custódia, sem comissão por corrida ou entrega, mensalidades separadas, sem
 - Monitoramento agregado, cotação de tarifa PSP fictícia e adaptador Asaas de consulta somente leitura com transporte mockado; não é integração externa homologada.
 
 - E2E com dois bancos de origem SQLite descartáveis, API PAY SQLite/PostgreSQL; nenhum banco dos apps ativo acessado.
+
+- Smoke do painel em navegador Chromium real desktop/mobile, sem deploy; consultar resultado do HEAD.

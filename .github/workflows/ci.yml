@@ -81,3 +81,15 @@ jobs:
           diff "$RUNNER_TEMP/apois_pay_hml.counts" "$RUNNER_TEMP/apois_pay_restore_hml.counts"
           cat "$RUNNER_TEMP/apois_pay_restore_hml.counts"
           rm -f "$RUNNER_TEMP/apois-hml.dump" "$RUNNER_TEMP/"apois_pay*.counts
+  browser-hml:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: google-chrome --version
+      - run: node scripts/browser-smoke.mjs

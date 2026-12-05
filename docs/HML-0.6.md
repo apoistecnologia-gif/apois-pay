@@ -8,3 +8,6 @@ Documentação oficial: https://docs.asaas.com/reference/retrieve-status-of-a-pa
 
 ## Bancos dos aplicativos
 O laboratório cria dois arquivos SQLite temporários distintos, com schemas e registros sintéticos fixos de rides, orders e delivery_jobs, fecha e reabre somente leitura. Os módulos de backend copiados exatamente dos commits HML 0.5 consultam os registros via loaders SQL parametrizados, chamam API PAY HTTP local e testam idempotência, autorização e rejeição de pagamento cash. O mesmo cenário roda com PAY SQLite e PAY PostgreSQL 16. Nenhum banco Supabase dos aplicativos foi acessado; não se trata de integração das rotas ativas nem de reprodução integral de seus schemas. Tarifas dos pedidos de laboratório anteriores seguem zero; cotação 0.6 é independente. Bancos temporários são removidos após teste.
+
+## Painel
+CI browser-hml executa Chromium real em 1280px e 390px, login auditor, carregamento de totais, detalhes, logout e verificação de overflow e exceções JavaScript, com dados exclusivamente sintéticos. Consulte o resultado do HEAD. Não substitui auditoria visual manual e acessibilidade completa.
