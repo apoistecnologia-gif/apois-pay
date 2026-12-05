@@ -1,40 +1,63 @@
 import {createServer} from 'node:http';
-import {createHash,timingSafeEqual} from 'node:crypto';
+import {authenticate,mayKind,mayWrite,verifySignature,secret,exact,operationInput} from './security.mjs';
+import {readFileSync} from 'node:fs';
 import {pathToFileURL} from 'node:url';
 import {InputError,calculateSplit} from './split.mjs';
 import {openStore,Conflict,Missing} from './store.mjs';
-const digest=s=>createHash('sha256').update(s).digest();
 const MAX=16384;
 function send(res,status,data){
   res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});
   res.end(JSON.stringify(data));
 }
-async function body(req){
+async function rawBody(req){
   if(!/^application\/json(?:;|$)/i.test(req.headers['content-type']||''))throw new InputError('Content-Type deve ser application/json');
   const chunks=[];let size=0;
   for await(const chunk of req){size+=chunk.length;if(size>MAX)throw new InputError('Corpo excede limite');chunks.push(chunk);}
-  let data;try{data=JSON.parse(Buffer.concat(chunks).toString('utf8'));}catch{throw new InputError('JSON inválido');}
+  return Buffer.concat(chunks);
+}
+function parse(raw){
+  let data;try{data=JSON.parse(raw.toString('utf8'));}catch{throw new InputError('JSON inválido');}
   if(!data||typeof data!=='object'||Array.isArray(data))throw new InputError('Objeto JSON obrigatório');
   return data;
 }
-export function makeServer({store,token}){
-  if(typeof token!=='string'||token.length<32||token.trim()!==token)throw new Error('Defina token aleatório com pelo menos 32 caracteres');
-  const expected=digest('Bearer '+token);
+async function body(req){return parse(await rawBody(req));}
+export function makeServer({store,token,tokens,webhookKey}){
+  const auth=authenticate(tokens??{admin:token});
+  if(webhookKey){secret(webhookKey);if(Object.values(tokens??{admin:token}).includes(webhookKey))throw new Error('Segredo webhook deve ser distinto');}
+  const denied=res=>send(res,403,{error:'Permissão insuficiente'});
   const server=createServer(async(req,res)=>{
     try{
       const url=new URL(req.url,'http://localhost');
       if(req.method==='GET'&&url.pathname==='/health')return send(res,200,{mode:'simulation_only'});
-      if(!timingSafeEqual(expected,digest(String(req.headers.authorization||''))))return send(res,401,{error:'Não autorizado'});
       const p=url.pathname,m=req.method;
-      if(m==='POST'&&p==='/v1/split/preview')return send(res,200,calculateSplit(await body(req)));
-      if(m==='POST'&&p==='/v1/recipients')return send(res,200,store.register(await body(req)));
-      if(m==='PATCH'&&/^\/v1\/recipients\/[^/]+$/.test(p))return send(res,200,store.setActive(p.split('/').at(-1),(await body(req)).active));
+      if(m==='GET'&&p==='/admin'){
+        res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Content-Security-Policy':\"default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'\"});return res.end(readFileSync(new URL('../public/admin.html',import.meta.url)));
+      }
+      if(m==='GET'&&['/admin.mjs','/admin.css'].includes(p)){
+        res.writeHead(200,{'Content-Type':p.endsWith('.css')?'text/css; charset=utf-8':'text/javascript; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});return res.end(readFileSync(new URL('../public'+p,import.meta.url)));
+      }
+      if(m==='POST'&&p==='/v1/webhooks/simulator'){
+        if(!webhookKey)return send(res,404,{error:'Webhook desabilitado'});
+        const raw=await rawBody(req);
+        if(!verifySignature({key:webhookKey,timestamp:req.headers['x-apois-timestamp'],sig:req.headers['x-apois-signature'],raw}))return send(res,401,{error:'Assinatura inválida'});
+        return send(res,200,store.ingest(parse(raw)));
+      }
+      const role=auth(req.headers.authorization);if(!role)return send(res,401,{error:'Não autorizado'});
+      if(m==='POST'&&p==='/v1/simulation/drain')return role==='admin'?send(res,200,{job:store.drain()}):denied(res);
+      if(m==='GET'&&p==='/v1/overview')return ['admin','auditor'].includes(role)?send(res,200,{items:store.overview(url.searchParams.get('after')??'')}):denied(res);
+      if(m==='GET'&&p.startsWith('/v1/financial/')&&p.split('/').length===4&&p.split('/').at(-1)){
+        const id=p.split('/').at(-1),op=store.get(id);return mayKind(role,op.kind)?send(res,200,store.getFinancial(id)):denied(res);
+      }
+      if(m==='POST'&&p==='/v1/split/preview'){const input=operationInput(await body(req),false);return mayWrite(role)&&mayKind(role,input.kind)?send(res,200,calculateSplit(input)):denied(res);}
+      if(m==='POST'&&p==='/v1/recipients'){if(role!=='admin')return denied(res);const input=await body(req);exact(input,['id','role']);return send(res,200,store.register(input));}
+      if(m==='PATCH'&&/^\/v1\/recipients\/[^/]+$/.test(p)){if(role!=='admin')return denied(res);const input=await body(req);exact(input,['active']);return send(res,200,store.setActive(p.split('/').at(-1),input.active));}
       if(m==='POST'&&p==='/v1/operations'){
-        const result=store.create(await body(req),req.headers['idempotency-key']);
+        const input=operationInput(await body(req));if(!mayWrite(role)||!mayKind(role,input.kind))return denied(res);
+        const result=store.create(input,req.headers['idempotency-key']);
         return send(res,result.replayed?200:201,result);
       }
-      if(m==='GET'&&/^\/v1\/operations\/[^/]+$/.test(p))return send(res,200,store.get(p.split('/').at(-1)));
-      if(m==='GET'&&p==='/v1/audit')return send(res,200,{items:store.listAudit(Number(url.searchParams.get('after')??0))});
+      if(m==='GET'&&/^\/v1\/operations\/[^/]+$/.test(p)){const op=store.get(p.split('/').at(-1));return mayKind(role,op.kind)?send(res,200,op):denied(res);}
+      if(m==='GET'&&p==='/v1/audit')return ['admin','auditor'].includes(role)?send(res,200,{items:store.listAudit(Number(url.searchParams.get('after')??0))}):denied(res);
       return send(res,404,{error:'Rota não encontrada'});
     }catch(e){
       if(res.headersSent||res.destroyed)return;
@@ -52,7 +75,8 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
   const store=openStore(process.env.APOIS_PAY_DB||'./apois-pay.sqlite');
   const port=Number(process.env.PORT||3215);
   if(!Number.isInteger(port)||port<1||port>65535)throw new Error('Porta inválida');
-  const server=makeServer({store,token});
+  const tokens=Object.fromEntries(Object.entries({admin:token,rides:process.env.APOIS_PAY_RIDES_TOKEN,deliveries:process.env.APOIS_PAY_DELIVERIES_TOKEN,billing:process.env.APOIS_PAY_BILLING_TOKEN,auditor:process.env.APOIS_PAY_AUDITOR_TOKEN}).filter(([,v])=>v));
+  const server=makeServer({store,tokens,webhookKey:process.env.APOIS_PAY_SIMULATOR_WEBHOOK_KEY});
   server.listen(port,'127.0.0.1',()=>console.log('APOIS PAY local, somente simulação, porta '+port));
   for(const signal of ['SIGINT','SIGTERM'])process.once(signal,()=>server.close(()=>{store.close();process.exit(0);}));
 }

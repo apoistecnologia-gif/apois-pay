@@ -1,0 +1,9 @@
+# Pesquisa inicial — 04/12/2026
+Nenhum provedor foi contratado, credencial usada ou sandbox externo executado.
+ 
+- Getnet: https://docs.globalgetnet.com/en/products/online-payments/marketplace-api?doc=split-onboarding-configuration — onboarding da plataforma e dos sellers, acesso de teste após habilitação; https://docs.globalgetnet.com/en/products/online-payments/marketplace-api?doc=split-payment-acceptance — Pix, crédito, débito e boleto conforme canal. Confirmar comissão zero, liquidação integral ao recebedor, taxas, relatórios, idempotência e assinatura na conta APOIS.
+- Safe2Pay: https://developers.safe2pay.com.br/docs/marketplace-splits-introducao — marketplace, subcontas e divisão por valor fixo/percentual. https://developers.safe2pay.com.br/docs/boas-pr%C3%A1ticas-para-uso-do-split — soma das parcelas e responsável pelas tarifas IsPayTax. https://developers.safe2pay.com.br/docs/webhooks-overview — política de reentrega. Confirmar autenticação específica, repasse sem custódia própria, subcontas PF e Pix/cartão.
+- Asaas: https://docs.asaas.com/docs/split-de-pagamentos — split sujeito a habilitação. https://docs.asaas.com/docs/testando-no-sandbox — testes fictícios. Confirmar conta de origem e ausência de custódia pela APOIS.
+- Pagar.me: https://docs.pagar.me/docs/pedidos-com-split e https://docs.pagar.me/docs/recebedores-2 — split por recebedor, confirmar elegibilidade e custos.
+ 
+Prioridade de investigação: Getnet e Safe2Pay, sem exclusividade. Antes de habilitar qualquer adaptador, validar contrato comercial, PF/PJ/KYC, comissão zero, responsabilidade por taxas e chargebacks, liquidação direta, idempotência após timeout, prova de liquidação independente, webhooks e autenticação, credenciais isoladas e política de estorno. Nenhum endpoint de produção deve estar acessível em HML.

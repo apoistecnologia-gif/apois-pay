@@ -1,5 +1,6 @@
 import {DatabaseSync} from 'node:sqlite';
 import {randomUUID,createHash} from 'node:crypto';
+import {installFinancial} from './financial.mjs';
 import {calculateSplit,identifier,fail} from './split.mjs';
 export class Conflict extends Error {}
 export class Missing extends Error {}
@@ -29,7 +30,9 @@ export function openStore(path){
   const audit=(action,target)=>db.prepare('INSERT INTO audit(action,target,created_at) VALUES(?,?,?)').run(action,target,now());
   const recipient=id=>db.prepare('SELECT id,role,active,created_at FROM recipients WHERE id=?').get(id);
   const serialize=row=>({id:row.id,reference:row.reference,createdAt:row.created_at,...JSON.parse(row.payload)});
+  const financial=installFinancial(db,{tx,audit,serialize,Conflict,Missing});
   return {
+    ...financial,
     register(input){
       const id=identifier(input?.id),role=input?.role;
       if(!roles.has(role)) fail('Papel inválido');
@@ -68,6 +71,7 @@ export function openStore(path){
         }
         const id=randomUUID(),created_at=now(),payload=json(split);
         db.prepare('INSERT INTO operations(id,reference,idem,fingerprint,payload,status,created_at) VALUES(?,?,?,?,?,?,?)').run(id,reference,key,fingerprint,payload,split.status,created_at);
+        financial.enqueue(id);
         audit('operation.calculated',id);
         return {replayed:false,operation:serialize({id,reference,created_at,payload})};
       });
