@@ -77,6 +77,7 @@ jobs:
         run: |
           node --test test/postgres.test.mjs
           node --test test/app-databases.test.mjs
+          node --test test/app-gateways.test.mjs
           npm run load:hml
       - name: Backup and restore isolated synthetic records
         env:

@@ -1,0 +1,65 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {once} from 'node:events';
+import {randomBytes} from 'node:crypto';
+import {openStore} from '../src/store.mjs';
+import {openPostgresStore} from '../src/postgres-store.mjs';
+import {makeServer} from '../src/server.mjs';
+import {createAppDatabases} from './fixtures/app-databases.mjs';
+import {startHmlGateway as rideGateway} from './fixtures/app-contracts/ride/gateway.mjs';
+import {startHmlGateway as deliveryGateway} from './fixtures/app-contracts/delivery/gateway.mjs';
+const secret=()=>randomBytes(32).toString('hex');
+async function exercise(store){
+ let db,server,ride,delivery;
+ try{
+  db=createAppDatabases();
+  const tokens={rides:secret(),deliveries:secret()},operators=[{id:'hml-op-gateway',role:'admin',token:secret(),totpHex:randomBytes(20).toString('hex')}];
+  const users={passenger:secret(),customer:secret(),other:secret()};
+  for(const [id,role] of [['hml-db-driver','driver'],['hml-db-merchant','merchant'],['hml-db-courier','courier']]){
+   await store.register({id,role});await store.registerRecipientFinance({recipientId:id,version:1,status:'pending',reason:'initial_review'});
+  }
+  const before=await store.monitoring();
+  server=makeServer({store,tokens,operators,strict:true});server.listen(0,'127.0.0.1');await once(server,'listening');
+  const payPort=server.address().port,mode='simulation_only';
+  ride=await rideGateway({mode,payToken:tokens.rides,payPort,loadRide:db.loadRide,actors:[{id:'hml-db-passenger',token:users.passenger},{id:'hml-other',token:users.other}]});
+  delivery=await deliveryGateway({mode,payToken:tokens.deliveries,payPort,loadOrder:db.loadOrder,actors:[{id:'hml-db-customer',token:users.customer}]});
+  const request=(g,id,token,method='GET',extra={})=>fetch('http://127.0.0.1:'+g.port+'/hml/pay/'+id,{method,headers:{Authorization:'Bearer '+token,...extra.headers},...(extra.body?{body:extra.body}:{})});
+  const rr='hml-db-ride',dr='hml-db-order';
+  assert.equal((await request(ride,rr,tokens.rides)).status,401);
+  assert.equal((await request(ride,rr,users.customer)).status,401);
+  assert.equal((await request(ride,rr,users.other)).status,404);
+  assert.equal((await request(delivery,dr,users.passenger)).status,401);
+  assert.equal((await request(ride,rr,users.passenger,'POST',{body:JSON.stringify({actorId:'hml-other',totalCents:1})})).status,400);
+  assert.equal((await request(ride,rr+'?amount=1',users.passenger,'POST')).status,404);
+  assert.equal((await request(ride,rr,users.passenger,'POST',{headers:{Origin:'https://example.invalid'}})).status,400);
+  assert.equal((await request(ride,'real-id',users.passenger)).status,404);
+  assert.equal((await request(ride,'hml-db-cash',users.passenger,'POST')).status,404);
+  assert.equal((await request(ride,rr,users.passenger,'POST')).status,409);
+  assert.equal((await request(delivery,dr,users.customer,'POST')).status,409);
+  for(const id of ['hml-db-driver','hml-db-merchant','hml-db-courier'])await store.registerRecipientFinance({recipientId:id,version:2,status:'approved',reason:'fixture_verified'});
+  assert.equal((await request(ride,rr,users.passenger)).status,404);
+  assert.equal((await request(delivery,dr,users.customer)).status,404);
+  assert.equal((await store.monitoring()).queue.pending,before.queue.pending);
+  const [a,b]=await Promise.all([request(ride,rr,users.passenger,'POST'),request(delivery,dr,users.customer,'POST')]);
+  assert.equal(a.status,200);assert.equal(b.status,200);
+  const ar=await a.json(),br=await b.json();
+  assert.equal(ar.mode,'simulation_only');assert.equal(br.mode,'simulation_only');
+  assert.equal(ar.operation.totalCents,1575);assert.equal(br.operation.totalCents,3725);
+  assert.deepEqual(ar.operation.allocations.map(x=>x.netCents),[1575]);
+  assert.deepEqual(br.operation.allocations.map(x=>x.netCents),[3110,615]);
+  const replay=await (await request(ride,rr,users.passenger,'POST')).json();assert.equal(replay.replayed,true);assert.equal(replay.operation.id,ar.operation.id);
+  const [ri,di]=await Promise.all([request(ride,rr,users.passenger),request(delivery,dr,users.customer)]);
+  const rj=await ri.json(),dj=await di.json();
+  assert.equal(rj.operationId,ar.operation.id);assert.equal(dj.operationId,br.operation.id);assert.equal(rj.custody,false);assert.equal(dj.custody,false);
+  assert.equal((await request(ride,dr,users.passenger)).status,404);
+  const cross=await fetch('http://127.0.0.1:'+payPort+'/v1/receivables/'+br.operation.id,{headers:{Authorization:'Bearer '+tokens.rides}});assert.equal(cross.status,404);
+  await store.registerRecipientFinance({recipientId:'hml-db-courier',version:3,status:'suspended',reason:'risk_review'});
+  assert.equal((await (await request(delivery,dr,users.customer,'POST')).json()).replayed,true);
+  const after=await store.monitoring();
+  assert.equal(after.byKind.ride.count-before.byKind.ride.count,1);assert.equal(after.byKind.delivery.count-before.byKind.delivery.count,1);
+  assert.equal(after.queue.pending-before.queue.pending,2);
+  assert.equal((await db.loadRide(rr)).fare_amount_cents,1575);assert.equal((await db.loadOrder(dr)).order.total,'37.25');
+ }finally{await Promise.all([ride?.close(),delivery?.close()]);if(server)await new Promise(resolve=>server.close(resolve));db?.close();await store.close();}
+}
+test('Três serviços HTTP isolados: gateways dos apps, PAY SQLite, autorização e conservação',async()=>exercise(openStore(':memory:',{requireFinancialProfile:true})));
+test('Três serviços HTTP isolados: gateways dos apps e PAY PostgreSQL',{skip:process.env.APOIS_PAY_PG_TEST!=='1'},async()=>exercise(await openPostgresStore({password:process.env.APOIS_PAY_HML_APP_PASSWORD,requireFinancialProfile:true})));
