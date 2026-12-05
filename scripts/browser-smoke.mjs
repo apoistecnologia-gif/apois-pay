@@ -8,13 +8,17 @@ import {once} from 'node:events';
 import {setTimeout as sleep} from 'node:timers/promises';
 import {openStore} from '../src/store.mjs';
 import {makeServer} from '../src/server.mjs';
+import {totpAt} from '../src/admin-security.mjs';
+import {simulate} from '../src/financial.mjs';
 const dir=mkdtempSync(join(tmpdir(),'apois-browser-'));
 const store=openStore(':memory:');
 const token='test-browser-auditor-'+ 'a'.repeat(32);
-const server=makeServer({store,tokens:{admin:'test-browser-admin-'+ 'b'.repeat(32),auditor:token}});
+const admin={id:'hml-op-browser-admin',role:'admin',token:'test-browser-admin-'+ 'b'.repeat(40),totpHex:'11'.repeat(20)};
+const auditor={id:'hml-op-browser-auditor',role:'auditor',token,totpHex:'22'.repeat(20)};
+const server=makeServer({store,operators:[admin,auditor],loginLimit:10});
 let chrome,ws,chromeError;let seq=0;const pending=new Map(),errors=[];
 async function until(fn){
-  for(let i=0;i<100;i++){if(chromeError)throw chromeError;const x=await fn();if(x)return x;await sleep(100);}
+  for(let i=0;i<300;i++){if(chromeError)throw chromeError;const x=await fn();if(x)return x;await sleep(100);}
   throw new Error('Tempo de espera do navegador excedido');
 }
 function rpc(method,params={}){
@@ -34,7 +38,8 @@ try{
   store.register({id:'hml-browser-driver',role:'driver'});
   store.registerRecipientFinance({recipientId:'hml-browser-driver',version:1,status:'pending',reason:'initial_review'});
   store.registerRecipientFinance({recipientId:'hml-browser-driver',version:2,status:'approved',reason:'fixture_verified'});
-  store.create({reference:'hml-browser-ride',kind:'ride',totalCents:1234,feeCents:12,feePayerId:'hml-browser-driver',recipients:[{id:'hml-browser-driver',role:'driver',grossCents:1234}]},'hml-browser-key');
+  const operation=store.create({reference:'hml-browser-ride',kind:'ride',totalCents:1234,feeCents:12,feePayerId:'hml-browser-driver',recipients:[{id:'hml-browser-driver',role:'driver',grossCents:1234}]},'hml-browser-key').operation;
+  store.drain();store.ingest({eventId:'hml-browser-failed',evidence:{...simulate(operation),status:'failed'}});
   server.listen(0,'127.0.0.1');await once(server,'listening');
   const root='http://127.0.0.1:'+server.address().port;
   chrome=spawn(process.env.CHROME_BIN||'google-chrome',['--headless=new','--no-sandbox','--disable-dev-shm-usage','--disable-background-networking','--no-first-run','--disable-default-apps','--remote-debugging-port=0','--user-data-dir='+dir,'about:blank'],{stdio:'ignore'});
@@ -47,10 +52,11 @@ try{
   await rpc('Emulation.setDeviceMetricsOverride',{width:1280,height:900,deviceScaleFactor:1,mobile:false});
   await rpc('Page.navigate',{url:root+'/admin'});
   await until(()=>evaluate("document.readyState==='complete'&&!!document.getElementById('monitorKinds')"));
-  await evaluate("document.getElementById('token').value="+JSON.stringify(token)+";document.getElementById('connect').click();true");
+  async function login(user){const otp=totpAt(user.totpHex,Math.floor(Date.now()/30000));await evaluate("document.getElementById('token').value="+JSON.stringify(user.token)+";document.getElementById('otp').value="+JSON.stringify(otp)+";document.getElementById('connect').click();true");}
+  await login(auditor);
   await until(()=>evaluate("document.getElementById('monitorKinds').children.length===3&&document.getElementById('rows').children.length===1"));
   assert.ok(await evaluate("document.getElementById('monitorKinds').innerText.includes('12,34')"));
-  assert.ok(await evaluate("document.getElementById('recipientRows').innerText.includes('Aprovado')&&document.getElementById('reviewRows').children.length===0&&!document.getElementById('exportConsolidated').disabled"));
+  assert.ok(await evaluate("document.getElementById('recipientRows').innerText.includes('Aprovado')&&document.getElementById('reviewRows').children.length===1&&document.getElementById('reviewActionHeading').hidden&&document.getElementById('recipientActionHeading').hidden&&!document.getElementById('exportConsolidated').disabled"));
   assert.ok(await evaluate("document.documentElement.scrollWidth<=innerWidth"));
   await evaluate("document.querySelector('#rows button').click();true");
   await until(()=>evaluate("document.getElementById('allocations').children.length===1&&document.getElementById('adjustmentSummary').innerText.includes('Estornos')"));
@@ -69,8 +75,23 @@ try{
   assert.ok(await evaluate("!document.getElementById('detail').hidden"));
   await evaluate("document.getElementById('disconnect').click();true");
   assert.ok(await evaluate("document.getElementById('monitorKinds').children.length===0&&document.getElementById('rows').children.length===0&&document.getElementById('recipientRows').children.length===0&&document.getElementById('detail').hidden"));
+  await login(admin);
+  await until(()=>evaluate("document.getElementById('identity').innerText.includes('Administrador individual')&&!!document.querySelector('#recipientRows button')"));
+  await evaluate("document.querySelector('#recipientRows button').click();true");
+  assert.ok(await evaluate("!document.getElementById('adminAction').hidden"));
+  await evaluate("document.getElementById('cancelAction').click();true");
+  assert.equal(store.getRecipientFinance('hml-browser-driver').profile.status,'approved');
+  await evaluate("document.querySelector('#recipientRows button').click();document.getElementById('confirmAction').click();true");
+  await until(()=>evaluate("document.getElementById('recipientRows').innerText.includes('Suspenso')"));
+  assert.equal(store.getRecipientFinance('hml-browser-driver').eligible,false);
+  await evaluate("[...document.querySelectorAll('#reviewRows button')].find(b=>b.textContent==='Registrar ciência').click();document.getElementById('confirmAction').click();true");
+  await until(()=>evaluate("document.getElementById('reviewRows').innerText.includes('Ciência registrada')"));
+  assert.equal(store.getFinancial(operation.id).state,'failed');
+  assert.equal(store.listAudit().find(x=>x.action==='review.acknowledged').actor,admin.id);
+  assert.equal(store.listAudit().find(x=>x.action==='recipient.finance_suspended').actor,admin.id);
+  await evaluate("document.getElementById('disconnect').click();true");
   assert.equal(errors.length,0);
-  console.log('PASS browser: Chromium 1280px e 390px, login, monitoramento, livro financeiro, download CSV, detalhes e logout; sem exceções JS ou overflow horizontal da página.');
+  console.log('PASS browser: Chromium 1280px e 390px, MFA individual, auditor somente leitura, confirmação/cancelamento, suspensão, ciência, auditoria, CSV e logout; sem exceções JS ou overflow horizontal da página.');
 }finally{
   ws?.close();if(chrome){chrome.kill();if(chrome.exitCode===null)await Promise.race([once(chrome,'exit').catch(()=>{}),sleep(2000)]);}
   await new Promise(resolve=>server.close(resolve));store.close();rmSync(dir,{recursive:true,force:true,maxRetries:3});

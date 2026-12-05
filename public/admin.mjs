@@ -21,7 +21,7 @@ function renderMonitoring(data){
 }
 function canManage(){return operator?.individual===true&&operator.role==='admin';}
 function actionButton(tr,label,fn){const td=document.createElement('td'),b=document.createElement('button');b.className='secondary small';b.textContent=label;b.addEventListener('click',fn);td.append(b);tr.append(td);return td;}
-function stageAction(title,description,path,data){if(!canManage())return;pendingAction={path,data};el('actionTitle').textContent=title;el('actionDescription').textContent=description;el('actionStatus').textContent='';el('confirmAction').disabled=false;el('adminAction').hidden=false;el('adminAction').scrollIntoView({block:'nearest'});}
+function stageAction(title,description,path,data){if(!canManage()||el('confirmAction').disabled&&!el('adminAction').hidden)return;pendingAction={path,data};el('actionTitle').textContent=title;el('actionDescription').textContent=description;el('actionStatus').textContent='';el('confirmAction').disabled=false;el('cancelAction').disabled=false;el('adminAction').hidden=false;el('adminAction').scrollIntoView({block:'nearest'});}
 function cancelAction(){pendingAction=null;el('adminAction').hidden=true;el('actionStatus').textContent='';}
 function renderReview(data,append=false){
   if(!append)el('reviewRows').replaceChildren();
@@ -148,12 +148,12 @@ el('exportConsolidated').addEventListener('click',async()=>{
  }catch{if(run===generation)el('monitorStatus').textContent='Falha na exportação consolidada.';}
 });
 
-el('cancelAction').addEventListener('click',cancelAction);
+el('cancelAction').addEventListener('click',()=>{if(!el('confirmAction').disabled)cancelAction();});
 el('confirmAction').addEventListener('click',async()=>{
  if(!canManage()||!pendingAction)return;
- const action=pendingAction,run=generation;el('confirmAction').disabled=true;
+ const action=pendingAction,run=generation;el('confirmAction').disabled=true;el('cancelAction').disabled=true;
  try{
    await request(action.path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(action.data)});
    if(run!==generation)return;cancelAction();await load();
- }catch{if(run===generation){el('actionStatus').textContent='Não foi possível concluir. Atualize antes de tentar novamente.';el('confirmAction').disabled=false;}}
+ }catch{if(run===generation){el('actionStatus').textContent='Não foi possível concluir. Atualize antes de tentar novamente.';el('confirmAction').disabled=false;el('cancelAction').disabled=false;}}
 });

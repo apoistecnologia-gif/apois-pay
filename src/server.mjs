@@ -60,19 +60,19 @@ export function makeServer({store,token,tokens,webhookKey,reportKey,adjustmentKe
         if(!webhookKey)return send(res,404,{error:'Webhook desabilitado'});
         const raw=await rawBody(req);
         if(!verifySignature({key:webhookKey,timestamp:req.headers['x-apois-timestamp'],sig:req.headers['x-apois-signature'],raw}))return send(res,401,{error:'Assinatura inválida'});
-        return send(res,200,await store.ingest(parse(raw)));
+        return send(res,200,await withActor('service-simulator-webhook',()=>store.ingest(parse(raw))));
       }
       if(m==='POST'&&p==='/v1/reports/simulator'){
         if(!reportKey)return send(res,404,{error:'Relatório desabilitado'});
         const raw=await rawBody(req);
         if(!verifySignature({key:reportKey,timestamp:req.headers['x-apois-timestamp'],sig:req.headers['x-apois-signature'],raw}))return send(res,401,{error:'Assinatura inválida'});
-        return send(res,200,await store.importReport(parse(raw)));
+        return send(res,200,await withActor('service-simulator-report',()=>store.importReport(parse(raw))));
       }
       if(m==='POST'&&p==='/v1/adjustments/simulator'){
         if(!adjustmentKey)return send(res,404,{error:'Ajustes desabilitados'});
         const raw=await rawBody(req);
         if(!verifySignature({key:adjustmentKey,timestamp:req.headers['x-apois-timestamp'],sig:req.headers['x-apois-signature'],raw}))return send(res,401,{error:'Assinatura inválida'});
-        return send(res,200,await store.recordAdjustment(parse(raw)));
+        return send(res,200,await withActor('service-simulator-adjustment',()=>store.recordAdjustment(parse(raw))));
       }
       const header=req.headers.authorization;
       const baseRole=auth(header);

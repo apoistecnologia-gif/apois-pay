@@ -15,3 +15,6 @@ CI verifica backup/restore sintético, não política de retenção, criptografi
 - Identidade corporativa, MFA obrigatório, TLS, gestão de segredos, revogação de acesso e auditoria persistente protegida, segregação de ambientes e revisão de código.
 - Integrar backends reais somente em ambiente HML segregado; validar regras de cobrança, descontos, frete, mensalidade e momento de autorização.
 - Análise jurídica/regulatória, contabilidade, proteção de dados, continuidade com metas verificadas, testes de carga, incidentes e aceite formal. Não declarar produto pronto para produção apenas por CI verde.
+
+## Auditoria de prontidão 0.9
+A aprovação de CI demonstra comportamento em laboratório, não homologação PSP. Antes de qualquer 1.0 operacional, evidenciar matriz de ameaças, segregação e revisão independente, configuração estrita por padrão, identidade de operador real, recuperação medida e teste de carga. O modo individual local não é serviço corporativo de autenticação distribuído. Não publicar banco, API ou painel na internet.
