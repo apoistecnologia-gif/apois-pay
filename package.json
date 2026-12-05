@@ -8,7 +8,7 @@
   },
   "scripts": {
     "start": "node src/server.mjs",
-    "test": "node --test",
+    "test": "node --test \"test/*.test.mjs\"",
     "check": "node --check src/server.mjs && node --check src/store.mjs && node --check src/split.mjs && node --check src/reconciliation.mjs && node --check src/security.mjs && node --check src/financial.mjs && node --check public/admin.mjs && node --check src/postgres-store.mjs && node --check src/reports.mjs && node --check src/admin-security.mjs && node --check src/evidence.mjs && node --check src/client-hml.mjs && node --check src/adjustments.mjs"
   },
   "dependencies": {
