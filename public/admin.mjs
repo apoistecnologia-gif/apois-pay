@@ -16,11 +16,14 @@ function exactMoney(value){const n=BigInt(value);return 'R$ '+(n/100n).toLocaleS
 const bankLabels={c6bank:'C6 Bank',asaas:'Asaas',getnet:'Getnet',safe2pay:'Safe2Pay'};
 const moduleLabels={auth:'Autenticação',schedule:'Agendamento de pagamentos',checkout:'Checkout',statement:'Saldo e extrato',pix:'Pix',receivables:'Transações e recebíveis',automatic:'Pix Automático · mensalidades',bolepix:'BolePix'};
 let c6Evidence=null,c6HistoryRows=[],c6SubscriptionRows=[],c6Pending=null,receiptReference='';
+let catalogRows=[],batch=null,batchRunning=false,batchStop=false,historyBusy=false,historyComplete=false,auditCursor=0;
 const mockLabel={passed:'Aprovado no mock',failed:'Falha local',blocked:'Bloqueado'};
 function renderC6History(data,append=false){
- c6HistoryRows=append?[...c6HistoryRows,...data.items]:data.items;el('c6History').replaceChildren();
- for(const x of c6HistoryRows){const tr=document.createElement('tr');for(const v of [x.code,mockLabel[x.status]??x.status,x.httpStatus??'—',x.actor,x.at])cell(tr,v);el('c6History').append(tr);}
- el('c6MoreHistory').disabled=data.items.length!==100;el('c6ExportHistory').disabled=!c6HistoryRows.length;
+ c6HistoryRows=append?[...c6HistoryRows,...data.items]:data.items;historyComplete=data.items.length<100;renderHistoryFilter();
+ el('c6MoreHistory').disabled=historyComplete;el('c6AllHistory').disabled=historyComplete;el('c6ExportHistory').disabled=!c6HistoryRows.length;
+}
+function renderHistoryFilter(){el('c6History').replaceChildren();const status=el('c6HistoryFilter').value,code=el('c6HistoryCode').value.trim().toUpperCase();const filtered=c6HistoryRows.filter(x=>(!status||x.status===status)&&(!code||x.code.includes(code)));el('c6HistoryScope').textContent=filtered.length+' exibidos de '+c6HistoryRows.length+' carregados · '+(historyComplete?'fim da consulta':'mais registros podem existir');
+ for(const x of filtered){const tr=document.createElement('tr');for(const v of [x.code,mockLabel[x.status]??x.status,x.httpStatus??'—',x.actor,x.at])cell(tr,v);el('c6History').append(tr);}
 }
 function renderC6Subscriptions(data,append=false){
  c6SubscriptionRows=append?[...c6SubscriptionRows,...data.items]:data.items;el('c6Subscriptions').replaceChildren();
@@ -32,16 +35,17 @@ function renderC6Subscriptions(data,append=false){
 function renderHistorySummary(c6){el('c6HistorySummary').textContent='Total persistente: '+(c6.mockHistory?.passed??0)+' aprovados no mock · '+(c6.mockHistory?.failed??0)+' falhas locais · '+(c6.mockHistory?.blocked??0)+' bloqueados. Zero testes bancários.';}
 function renderProviders(providers,c6,catalog,history,subscriptions){
  el('providerCards').replaceChildren();el('c6Metrics').replaceChildren();el('c6Modules').replaceChildren();el('c6Case').replaceChildren();
- for(const p of providers.items){const a=document.createElement('article'),h=document.createElement('h3'),v=document.createElement('strong'),s=document.createElement('p');h.textContent=bankLabels[p.provider]??p.provider;v.textContent=p.transport==='sandbox_read_only'?'Leitura sandbox':'Bloqueado';s.textContent='Produção desabilitada · sem teste bancário';a.append(h,v,s);el('providerCards').append(a);}
+ for(const p of providers.items){const a=document.createElement('article'),h=document.createElement('h3'),v=document.createElement('strong'),s=document.createElement('p');h.textContent=bankLabels[p.provider]??p.provider;v.textContent=p.transport==='sandbox_read_only'?'Leitura sandbox (opt-in)':'Bloqueado';s.textContent='Produção desabilitada · sem teste bancário';a.append(h,v,s);for(const [label,val] of [['Status',p.status],['Split',p.split],['Pix',p.pix],['Liquidação',p.settlement],['Host compartilhado',p.sharedHost===null?'Não confirmado':p.sharedHost?'Sim':'Não'],['Tarifas','Não confirmadas']]){const line=document.createElement('p');line.textContent=label+': '+(providerLabels[val]??val);a.append(line);}el('providerCards').append(a);}
  el('c6Panel').hidden=false;el('navSubscriptions').hidden=false;el('navHomologation').hidden=false;el('providerStatus').textContent='Integrações externas não homologadas.';
  for(const [label,value] of [['Ambiente','Sandbox pendente'],['Autenticação','Não testada'],['Casos catalogados',String(c6.officialCases)],['Testes autenticados',String(c6.authenticatedTests)]]){const a=document.createElement('article'),h=document.createElement('small'),v=document.createElement('strong');h.textContent=label;v.textContent=value;a.append(h,v);el('c6Metrics').append(a);}
  el('c6Scopes').textContent='Permissões concedidas: nenhuma confirmada · APIs habilitadas no banco: nenhuma confirmada.';
  el('c6Notes').textContent='Tarifas: indisponíveis · Webhooks: bloqueados · Conciliação: não verificada · Histórico bancário: sem evidências.';
  for(const m of c6.modules){const tr=document.createElement('tr');cell(tr,moduleLabels[m.module]??m.module);cell(tr,m.cases);cell(tr,'Somente preparação local');el('c6Modules').append(tr);}
+ catalogRows=catalog.items;const family=el('c6Family'),previous=family.value;family.replaceChildren(new Option('Todas',''));for(const m of c6.modules)family.append(new Option(moduleLabels[m.module]??m.module,m.module));family.value=previous;renderCatalog();
  for(const c of catalog.items){const o=document.createElement('option');o.value=c.code;o.textContent=c.code+' · '+(moduleLabels[c.module]??c.module);el('c6Case').append(o);}
  el('c6Controls').hidden=!canManage();renderC6History(history);renderC6Subscriptions(subscriptions);renderHistorySummary(c6);
 }
-function clearProviders(){el('navSubscriptions').hidden=true;el('navHomologation').hidden=true;el('subscriptionManage').hidden=true;el('subActionHeading').hidden=true;el('subscriptionMetrics').replaceChildren();clearSubscriptionInputs();c6Evidence=null;c6Pending=null;c6HistoryRows=[];c6SubscriptionRows=[];el('c6History').replaceChildren();el('c6Subscriptions').replaceChildren();el('c6HistorySummary').textContent='';el('c6MoreHistory').disabled=true;el('c6ExportHistory').disabled=true;el('c6MoreSubscriptions').disabled=true;el('providerCards').replaceChildren();el('c6Panel').hidden=true;el('c6Controls').hidden=true;el('c6Result').textContent='';el('c6Evidence').disabled=true;el('c6Test').disabled=false;el('providerStatus').textContent='Conecte-se para consultar.';}
+function clearProviders(){catalogRows=[];batch=null;batchRunning=false;batchStop=false;historyBusy=false;historyComplete=false;el('c6BatchStatus').textContent='';el('c6BatchExport').disabled=true;el('c6BatchStop').disabled=true;el('c6Batch').disabled=false;el('c6Batch').textContent='Executar lote local';el('c6CatalogRows').replaceChildren();el('c6HistoryScope').textContent='';el('c6AllHistory').disabled=true;el('c6HistoryFilter').value='';el('c6HistoryCode').value='';el('auditPanel').hidden=true;el('navAudit').hidden=true;el('auditRows').replaceChildren();el('auditStatus').textContent='';el('auditMore').disabled=true;auditCursor=0;el('navSubscriptions').hidden=true;el('navHomologation').hidden=true;el('subscriptionManage').hidden=true;el('subActionHeading').hidden=true;el('subscriptionMetrics').replaceChildren();clearSubscriptionInputs();c6Evidence=null;c6Pending=null;c6HistoryRows=[];c6SubscriptionRows=[];el('c6History').replaceChildren();el('c6Subscriptions').replaceChildren();el('c6HistorySummary').textContent='';el('c6MoreHistory').disabled=true;el('c6ExportHistory').disabled=true;el('c6MoreSubscriptions').disabled=true;el('providerCards').replaceChildren();el('c6Panel').hidden=true;el('c6Controls').hidden=true;el('c6Result').textContent='';el('c6Evidence').disabled=true;el('c6Test').disabled=false;el('providerStatus').textContent='Conecte-se para consultar.';}
 function renderMonitoring(data){
   el('monitorKinds').replaceChildren();renderVolumeChart(data);
   for(const [kind,b] of Object.entries(data.byKind)){
@@ -94,11 +98,11 @@ function disconnect(message='Não conectado'){
   if(old.startsWith('session_'))request('/v1/admin/session',{method:'DELETE'},old).catch(()=>{});
 }
 async function load(after=''){
-  const run=++generation;closeDetail();
+  const run=++generation;closeDetail();batchRunning=false;batchStop=false;historyBusy=false;el('c6BatchStop').disabled=true;el('c6Test').disabled=false;el('c6Batch').disabled=false;el('c6Batch').textContent=batch&&batch.next<batch.inputs.length?'Retomar lote local':'Executar lote local';
   try{
-    const [data,monitor,reviews,recipients,identity,providers,c6,c6Catalog,c6History,c6Subs]=await Promise.all([request('/v1/overview?after='+encodeURIComponent(after)),request('/v1/monitoring'),request('/v1/review-cases'),request('/v1/recipient-finance'),request('/v1/admin/whoami'),request('/v1/providers/readiness'),request('/v1/providers/c6bank/readiness'),request('/v1/providers/c6bank/catalog'),request('/v1/providers/c6bank/history'),request('/v1/providers/c6bank/subscriptions')]);
+    const [data,monitor,reviews,recipients,identity,providers,c6,c6Catalog,c6History,c6Subs,audit]=await Promise.all([request('/v1/overview?after='+encodeURIComponent(after)),request('/v1/monitoring'),request('/v1/review-cases'),request('/v1/recipient-finance'),request('/v1/admin/whoami'),request('/v1/providers/readiness'),request('/v1/providers/c6bank/readiness'),request('/v1/providers/c6bank/catalog'),request('/v1/providers/c6bank/history'),request('/v1/providers/c6bank/subscriptions'),request('/v1/audit')]);
     if(run!==generation)return;
-    operator=identity;el('identity').textContent=identity.individual?identity.operatorId+' · '+(identity.role==='admin'?'Administrador individual':'Auditor individual'):'Acesso legado · consulta';el('reviewActionHeading').hidden=!canManage();el('recipientActionHeading').hidden=!canManage();renderProviders(providers,c6,c6Catalog,c6History,c6Subs);renderMonitoring(monitor);renderReview(reviews);renderRecipients(recipients);el('exportConsolidated').disabled=false;items=data.items;cursor=items.at(-1)?.id??'';el('status').textContent=canManage()?'Conectado · gestão fictícia':'Conectado · somente leitura';render();
+    operator=identity;el('identity').textContent=identity.individual?identity.operatorId+' · '+(identity.role==='admin'?'Administrador individual':'Auditor individual'):'Acesso legado · consulta';el('reviewActionHeading').hidden=!canManage();el('recipientActionHeading').hidden=!canManage();renderProviders(providers,c6,c6Catalog,c6History,c6Subs);renderAudit(audit);renderMonitoring(monitor);renderReview(reviews);renderRecipients(recipients);el('exportConsolidated').disabled=false;items=data.items;cursor=items.at(-1)?.id??'';el('status').textContent=canManage()?'Conectado · gestão fictícia':'Conectado · somente leitura';render();
   }catch{if(run===generation)disconnect('Não foi possível consultar. Verifique o acesso.');}
 }
 async function connect(){
@@ -189,17 +193,17 @@ el('confirmAction').addEventListener('click',async()=>{
 });
 
 el('c6Test').addEventListener('click',async()=>{
- if(!canManage())return;const run=generation,code=el('c6Case').value;if(!c6Pending||c6Pending.code!==code)c6Pending={code,attemptId:'hml-attempt-'+crypto.randomUUID()};const input=c6Pending;el('c6Test').disabled=true;el('c6Evidence').disabled=true;c6Evidence=null;
+ if(!canManage()||batchRunning)return;const run=generation,code=el('c6Case').value;if(!c6Pending||c6Pending.code!==code)c6Pending={code,attemptId:'hml-attempt-'+crypto.randomUUID()};const input=c6Pending;el('c6Test').disabled=true;el('c6Batch').disabled=true;el('c6Evidence').disabled=true;c6Evidence=null;
  try{const result=await request('/v1/providers/c6bank/test-local',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(input)});
  if(run!==generation)return;c6Pending=null;c6Evidence=result;el('c6Result').textContent=result.code+' · '+({passed:'Aprovado no mock',failed:'Falha local',blocked:'Bloqueado'})[result.status]+' · HTTP simulado: '+(result.httpStatus??'—')+' · NÃO é evidência bancária';el('c6Evidence').disabled=false;
  const [history,readiness]=await Promise.all([request('/v1/providers/c6bank/history'),request('/v1/providers/c6bank/readiness')]);if(run===generation){renderC6History(history);renderHistorySummary(readiness);}
- }catch{if(run===generation)el('c6Result').textContent='Falha no teste local.';}finally{if(run===generation)el('c6Test').disabled=false;}
+ }catch{if(run===generation)el('c6Result').textContent='Falha no teste local.';}finally{if(run===generation){el('c6Test').disabled=false;el('c6Batch').disabled=false;}}
 });
 el('c6Evidence').addEventListener('click',()=>{if(!c6Evidence||!canManage())return;const url=URL.createObjectURL(new Blob([JSON.stringify(c6Evidence,null,2)],{type:'application/json'})),a=document.createElement('a');a.href=url;a.download='c6-evidencia-SIMULADA.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);});
 
-el('c6MoreHistory').addEventListener('click',async()=>{if(!key||el('c6MoreHistory').disabled)return;const run=generation;el('c6MoreHistory').disabled=true;try{const data=await request('/v1/providers/c6bank/history?after='+encodeURIComponent(c6HistoryRows.at(-1)?.seq??0));if(run===generation)renderC6History(data,true);}catch{if(run===generation)el('c6MoreHistory').disabled=false;}});
+el('c6MoreHistory').addEventListener('click',async()=>{if(!key||historyBusy||el('c6MoreHistory').disabled)return;const run=generation;el('c6MoreHistory').disabled=true;try{const data=await request('/v1/providers/c6bank/history?after='+encodeURIComponent(c6HistoryRows.at(-1)?.seq??0));if(run===generation)renderC6History(data,true);}catch{if(run===generation)el('c6MoreHistory').disabled=false;}});
 el('c6MoreSubscriptions').addEventListener('click',async()=>{if(!key||el('c6MoreSubscriptions').disabled)return;const run=generation;el('c6MoreSubscriptions').disabled=true;try{const data=await request('/v1/providers/c6bank/subscriptions?after='+encodeURIComponent(c6SubscriptionRows.at(-1)?.reference??''));if(run===generation)renderC6Subscriptions(data,true);}catch{if(run===generation)el('c6MoreSubscriptions').disabled=false;}});
-el('c6ExportHistory').addEventListener('click',()=>{if(!key||!c6HistoryRows.length)return;const url=URL.createObjectURL(new Blob([JSON.stringify({mode:'simulated',bankAuthenticated:false,scope:'loaded_rows_only',items:c6HistoryRows},null,2)],{type:'application/json'})),a=document.createElement('a');a.href=url;a.download='c6-historico-SIMULADO.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);});
+el('c6ExportHistory').addEventListener('click',()=>{if(!key||!c6HistoryRows.length)return;const url=URL.createObjectURL(new Blob([JSON.stringify({mode:'simulated',bankAuthenticated:false,scope:historyComplete?'end_of_query':'loaded_rows_only',items:c6HistoryRows},null,2)],{type:'application/json'})),a=document.createElement('a');a.href=url;a.download='c6-historico-SIMULADO.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);});
 
 function renderVolumeChart(data){
  const root=el('volumeChart');root.replaceChildren();
@@ -237,3 +241,46 @@ for(const link of document.querySelectorAll('#sideNav a[data-kind]'))link.addEve
 for(const id of ['dateFrom','dateTo'])el(id).addEventListener('change',render);
 for(const id of ['token','otp'])el(id).addEventListener('keydown',event=>{if(event.key==='Enter'){event.preventDefault();connect();}});
 for(const wrap of document.querySelectorAll('.table')){wrap.tabIndex=0;wrap.setAttribute('role','region');wrap.setAttribute('aria-label','Tabela com rolagem horizontal');}
+
+const providerLabels={available_for_authorized_test:'Disponível para teste autorizado',not_implemented:'Não implementado',marketplace_access_required:'Acesso marketplace necessário',mock_only:'Somente mock',not_confirmed:'Não confirmado',cataloged:'Catalogado',unverified:'Não verificada',sandbox_limited:'Sandbox limitado',sandbox_unavailable:'Sem sandbox'};
+function catalogBlocked(c){return !c.method||(!c.scope&&c.code!=='AT_01')||c.code==='BP_06';}
+function renderCatalog(){
+ const root=el('c6CatalogRows');root.replaceChildren();const family=el('c6Family').value,filter=el('c6CatalogFilter').value;
+ for(const c of catalogRows.filter(c=>(!family||c.module===family)&&(!filter||(catalogBlocked(c)?'blocked':'available')===filter))){
+ const tr=document.createElement('tr');for(const v of [c.code,moduleLabels[c.module]??c.module,[c.method,c.path].filter(Boolean).join(' ')||'Sem requisição direta',c.expected??'—',[c.code==='AT_01'?'Certificado e credenciais fictícias':'AT_01 · certificado e escopos',...(c.prerequisites??[]),c.note].filter(Boolean).join(' · '),catalogBlocked(c)?'Bloqueado':'Mock disponível'])cell(tr,v);root.append(tr);}
+}
+function renderAudit(data,append=false){
+ const root=el('auditRows');if(!append)root.replaceChildren();
+ for(const x of data.items){const tr=document.createElement('tr');for(const v of [x.seq,x.action,x.target,x.actor,x.created_at])cell(tr,v??'—');root.append(tr);}
+ auditCursor=data.items.at(-1)?.seq??auditCursor;el('auditMore').disabled=data.items.length!==100;el('auditStatus').textContent=root.children.length+' registros carregados · auditoria local, sem prova de imutabilidade externa';el('auditPanel').hidden=false;el('navAudit').hidden=false;
+}
+el('auditMore').addEventListener('click',async()=>{if(!key||el('auditMore').disabled)return;const run=generation;el('auditMore').disabled=true;try{const data=await request('/v1/audit?after='+encodeURIComponent(auditCursor));if(run===generation)renderAudit(data,true);}catch{if(run===generation){el('auditMore').disabled=false;el('auditStatus').textContent='Falha na consulta.';}}});
+for(const id of ['c6Family','c6CatalogFilter'])el(id).addEventListener('change',renderCatalog);
+el('c6HistoryFilter').addEventListener('change',renderHistoryFilter);el('c6HistoryCode').addEventListener('input',renderHistoryFilter);
+el('c6AllHistory').addEventListener('click',async()=>{
+ if(!key||historyBusy||historyComplete||el('c6MoreHistory').disabled)return;const run=generation;historyBusy=true;el('c6MoreHistory').disabled=true;el('c6AllHistory').disabled=true;
+ try{while(run===generation&&!historyComplete&&c6HistoryRows.length<2000){const data=await request('/v1/providers/c6bank/history?after='+encodeURIComponent(c6HistoryRows.at(-1)?.seq??0));if(run!==generation)return;renderC6History(data,true);el('c6MoreHistory').disabled=true;el('c6AllHistory').disabled=true;}if(run===generation&&!historyComplete)el('c6HistoryScope').textContent+=' · limite de 2.000 nesta ação; use Mais registros para continuar.';}
+ catch{if(run===generation)el('c6HistoryScope').textContent='Consulta interrompida; registros carregados preservados.';}
+ finally{if(run===generation){historyBusy=false;el('c6MoreHistory').disabled=historyComplete;el('c6AllHistory').disabled=historyComplete||c6HistoryRows.length>=2000;}}
+});
+function batchMessage(){const counts={passed:0,failed:0,blocked:0};for(const x of batch.results)counts[x.status]++;return batch.next+'/'+batch.inputs.length+' · '+counts.passed+' aprovados no mock · '+counts.failed+' falhas locais · '+counts.blocked+' bloqueados · zero testes bancários';}
+el('c6Batch').addEventListener('click',async()=>{
+ if(!canManage()||batchRunning||el('c6Test').disabled)return;
+ if(!batch||batch.next===batch.inputs.length){
+ const family=el('c6Family').value,chosen=catalogRows.filter(c=>!family||c.module===family);if(!chosen.length)return;
+ batch={family,inputs:chosen.map(c=>({code:c.code,attemptId:'hml-attempt-'+crypto.randomUUID()})),next:0,results:[]};
+ }
+ const active=batch,run=generation,token=key;batchRunning=true;batchStop=false;el('c6Batch').disabled=true;el('c6Test').disabled=true;el('c6BatchStop').disabled=false;el('c6BatchExport').disabled=true;
+ try{while(run===generation&&!batchStop&&active.next<active.inputs.length){
+ el('c6BatchStatus').textContent='Executando '+active.inputs[active.next].code+' · '+batchMessage();
+ const result=await request('/v1/providers/c6bank/test-local',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(active.inputs[active.next])},token);
+ if(run!==generation||batch!==active)return;
+ active.results.push(result);active.next++;
+ }
+ if(run!==generation)return;el('c6BatchStatus').textContent=(active.next===active.inputs.length?'Lote concluído: ':'Lote interrompido: ')+batchMessage();
+ const [history,readiness,audit]=await Promise.all([request('/v1/providers/c6bank/history'),request('/v1/providers/c6bank/readiness'),request('/v1/audit')]);if(run===generation){renderC6History(history);renderHistorySummary(readiness);renderAudit(audit);}
+ }catch{if(run===generation)el('c6BatchStatus').textContent='Consulta interrompida. Retome o mesmo lote para reutilizar os IDs de tentativa. '+batchMessage();}
+ finally{if(run===generation&&batch===active){batchRunning=false;el('c6Batch').disabled=false;el('c6Test').disabled=false;el('c6BatchStop').disabled=true;el('c6BatchExport').disabled=!active.results.length;el('c6Batch').textContent=active.next<active.inputs.length?'Retomar lote local':'Executar lote local';}}
+});
+el('c6BatchStop').addEventListener('click',()=>{batchStop=true;el('c6BatchStop').disabled=true;});
+el('c6BatchExport').addEventListener('click',()=>{if(!key||!batch||batchRunning||!batch.results.length)return;const url=URL.createObjectURL(new Blob([JSON.stringify({mode:'simulated',bankAuthenticated:false,family:batch.family||'all',complete:batch.next===batch.inputs.length,items:batch.results},null,2)],{type:'application/json'})),a=document.createElement('a');a.href=url;a.download='c6-lote-SIMULADO.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);});
