@@ -50,3 +50,22 @@ test('PostgreSQL real: perfil runtime não é dono nem pode alterar auditoria', 
     await assert.rejects(c.query('DELETE FROM apois_pay_hml.audit'),e=>e.code==='42501');
   }finally{c.release();await pool.end();}
 });
+
+test('PostgreSQL real: recebíveis e extrato separado, divergência persistente', {skip:!enabled},async()=>{
+  const s=await openPostgresStore({password:process.env.APOIS_PAY_HML_APP_PASSWORD});
+  try{
+    const op=(await s.create({reference:'pg-report-ride',kind:'ride',totalCents:2000,feeCents:20,feePayerId:'pg-fake-driver',recipients:[{id:'pg-fake-driver',role:'driver',grossCents:2000}]},'pg-report-key')).operation;
+    await s.drain();
+    const evidence={...simulate(op),status:'settled',allocations:[{recipientId:'pg-fake-driver',netCents:1980}]};
+    const input={reportId:'pg-report-1',evidence};
+    const reports=await Promise.all([s.importReport(input),s.importReport(input)]);
+    assert.equal(reports.filter(x=>!x.replayed).length,1);
+    assert.equal((await s.getReceivables(op.id)).reconciliation,'pending');
+    await s.ingest({eventId:'pg-report-webhook',evidence});
+    assert.equal((await s.getReceivables(op.id)).reconciliation,'matched_simulated');
+    await s.importReport({reportId:'pg-report-2',evidence:{...evidence,feeCents:21}});
+    assert.equal((await s.getReceivables(op.id)).reconciliation,'manual_review');
+    assert.equal((await s.listReports(op.id)).length,2);
+    assert.equal((await s.listReports(op.id))[0].evidence.grossCents,2000);
+  }finally{await s.close();}
+});

@@ -1,5 +1,6 @@
 import {createServer} from 'node:http';
 import {authenticate,mayKind,mayWrite,verifySignature,secret,exact,operationInput} from './security.mjs';
+import {adminSessions,fixedWindowLimiter} from './admin-security.mjs';
 import {readFileSync} from 'node:fs';
 import {pathToFileURL} from 'node:url';
 import {InputError,calculateSplit} from './split.mjs';
@@ -22,15 +23,21 @@ function parse(raw){
   return data;
 }
 async function body(req){return parse(await rawBody(req));}
-export function makeServer({store,token,tokens,webhookKey}){
+export function makeServer({store,token,tokens,webhookKey,reportKey,adminTotpSecret,rateLimit=600,loginLimit=5}){
   const auth=authenticate(tokens??{admin:token});
   if(webhookKey){secret(webhookKey);if(Object.values(tokens??{admin:token}).includes(webhookKey))throw new Error('Segredo webhook deve ser distinto');}
+  if(reportKey){secret(reportKey);if([webhookKey,...Object.values(tokens??{admin:token})].includes(reportKey))throw new Error('Segredo de relatório deve ser distinto');}
+  const sessions=adminTotpSecret?adminSessions(adminTotpSecret):null;
+  const allow=fixedWindowLimiter({limit:rateLimit,windowMs:60000});
+  const loginAllow=fixedWindowLimiter({limit:loginLimit,windowMs:60000});
+  const limited=(res,seconds)=>{res.setHeader('Retry-After',String(seconds));return send(res,429,{error:'Limite de requisições; tente mais tarde'});};
   const denied=res=>send(res,403,{error:'Permissão insuficiente'});
   const server=createServer(async(req,res)=>{
     try{
       const url=new URL(req.url,'http://localhost');
       if(req.method==='GET'&&url.pathname==='/health')return send(res,200,{mode:'simulation_only'});
       const p=url.pathname,m=req.method;
+      const retry=allow();if(retry)return limited(res,retry);
       if(m==='GET'&&p==='/admin'){
         res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"});return res.end(readFileSync(new URL('../public/admin.html',import.meta.url)));
       }
@@ -43,7 +50,36 @@ export function makeServer({store,token,tokens,webhookKey}){
         if(!verifySignature({key:webhookKey,timestamp:req.headers['x-apois-timestamp'],sig:req.headers['x-apois-signature'],raw}))return send(res,401,{error:'Assinatura inválida'});
         return send(res,200,await store.ingest(parse(raw)));
       }
-      const role=auth(req.headers.authorization);if(!role)return send(res,401,{error:'Não autorizado'});
+      if(m==='POST'&&p==='/v1/reports/simulator'){
+        if(!reportKey)return send(res,404,{error:'Relatório desabilitado'});
+        const raw=await rawBody(req);
+        if(!verifySignature({key:reportKey,timestamp:req.headers['x-apois-timestamp'],sig:req.headers['x-apois-signature'],raw}))return send(res,401,{error:'Assinatura inválida'});
+        return send(res,200,await store.importReport(parse(raw)));
+      }
+      const header=req.headers.authorization;
+      const baseRole=auth(header);
+      if(p==='/v1/admin/session'&&m==='POST'){
+        if(!sessions)return send(res,404,{error:'MFA não configurado'});
+        const wait=loginAllow();if(wait)return limited(res,wait);
+        if(baseRole!=='admin')return send(res,401,{error:'Não autorizado'});
+        const input=await body(req);exact(input,['code']);
+        const issued=sessions.issue(input.code);
+        return issued?send(res,200,issued):send(res,401,{error:'Não autorizado'});
+      }
+      const role=sessions?.valid(header)?'admin':baseRole==='admin'&&sessions?null:baseRole;
+      if(!role)return send(res,401,{error:'Não autorizado'});
+      if(p==='/v1/admin/session'&&m==='DELETE'){
+        if(role!=='admin'||!sessions?.valid(header))return denied(res);
+        sessions.revoke(header);return send(res,200,{revoked:true});
+      }
+      if(m==='GET'&&p.startsWith('/v1/receivables/')&&p.split('/').length===4&&p.split('/').at(-1)){
+        const id=p.split('/').at(-1),op=await store.get(id);
+        return mayKind(role,op.kind)?send(res,200,await store.getReceivables(id)):denied(res);
+      }
+      if(m==='GET'&&p.startsWith('/v1/reconciliation/')&&p.split('/').length===4&&p.split('/').at(-1)){
+        if(!['admin','auditor'].includes(role))return denied(res);
+        return send(res,200,{items:await store.listReports(p.split('/').at(-1),url.searchParams.get('after')??'')});
+      }
       if(m==='POST'&&p==='/v1/simulation/drain')return role==='admin'?send(res,200,{job:await store.drain()}):denied(res);
       if(m==='GET'&&p==='/v1/overview')return ['admin','auditor'].includes(role)?send(res,200,{items:await store.overview(url.searchParams.get('after')??'')}):denied(res);
       if(m==='GET'&&p.startsWith('/v1/financial/')&&p.split('/').length===4&&p.split('/').at(-1)){
@@ -67,7 +103,7 @@ export function makeServer({store,token,tokens,webhookKey}){
       return send(res,status,{error:status===500?'Erro interno':e.message});
     }
   });
-  server.requestTimeout=10000;server.headersTimeout=5000;server.maxHeadersCount=50;
+  server.requestTimeout=10000;server.headersTimeout=5000;server.maxHeadersCount=50;server.maxConnections=64;server.keepAliveTimeout=5000;
   return server;
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
@@ -79,7 +115,7 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
   const port=Number(process.env.PORT||3215);
   if(!Number.isInteger(port)||port<1||port>65535)throw new Error('Porta inválida');
   const tokens=Object.fromEntries(Object.entries({admin:token,rides:process.env.APOIS_PAY_RIDES_TOKEN,deliveries:process.env.APOIS_PAY_DELIVERIES_TOKEN,billing:process.env.APOIS_PAY_BILLING_TOKEN,auditor:process.env.APOIS_PAY_AUDITOR_TOKEN}).filter(([,v])=>v));
-  const server=makeServer({store,tokens,webhookKey:process.env.APOIS_PAY_SIMULATOR_WEBHOOK_KEY});
+  const server=makeServer({store,tokens,webhookKey:process.env.APOIS_PAY_SIMULATOR_WEBHOOK_KEY,reportKey:process.env.APOIS_PAY_SIMULATOR_REPORT_KEY,adminTotpSecret:process.env.APOIS_PAY_ADMIN_TOTP_HEX});
   server.listen(port,'127.0.0.1',()=>console.log('APOIS PAY local, somente simulação, porta '+port));
   for(const signal of ['SIGINT','SIGTERM'])process.once(signal,()=>server.close(async()=>{await store.close();process.exit(0);}));
 }

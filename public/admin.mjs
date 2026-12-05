@@ -1,13 +1,22 @@
 const el=id=>document.getElementById(id);
-let key='',items=[],cursor='',generation=0;
+let key='',items=[],cursor='',generation=0,detailGeneration=0,selected='',reportCursor='';
 const money=c=>new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL'}).format(c/100);
-const labels={queued:'Na fila',pending:'Pendente',settled:'Liquidado simulado',failed:'Falha',manual_review:'Revisão manual'};
+const labels={queued:'Na fila',pending:'Pendente',settled:'Liquidado simulado',failed:'Falha',manual_review:'Revisão manual',not_reported:'Sem relatório',matched_simulated:'Correspondente (simulado)',matched:'Correspondente',divergent:'Divergente'};
+const kinds={ride:'Corrida',delivery:'Entrega',subscription:'Mensalidade'};
+async function request(path,options={},token=key){
+  const response=await fetch(path,{...options,headers:{Authorization:'Bearer '+token,...options.headers},cache:'no-store',redirect:'error'});
+  if(!response.ok)throw new Error('Falha na consulta');
+  return response.json();
+}
+function cell(tr,value){const td=document.createElement('td');td.textContent=value;tr.append(td);}
 function render(){
   el('rows').replaceChildren();
-  const filtered=items.filter(x=>!el('filter').value||x.state===el('filter').value);
+  const filtered=items.filter(x=>(!el('filter').value||x.state===el('filter').value)&&(!el('kind').value||x.kind===el('kind').value));
   for(const x of filtered){
     const tr=document.createElement('tr');
-    for(const val of [x.reference,x.kind,money(x.totalCents),labels[x.state]??x.state,x.updatedAt]){const td=document.createElement('td');td.textContent=val;tr.append(td);}
+    for(const val of [x.reference,kinds[x.kind]??x.kind,money(x.totalCents),labels[x.state]??x.state,x.updatedAt])cell(tr,val);
+    const td=document.createElement('td'),button=document.createElement('button');
+    button.className='secondary small';button.textContent='Ver';button.addEventListener('click',()=>details(x.id));td.append(button);tr.append(td);
     el('rows').append(tr);
   }
   const total=items.reduce((n,x)=>n+BigInt(x.totalCents),0n);
@@ -16,20 +25,56 @@ function render(){
   el('review').textContent=key?String(items.filter(x=>x.state==='manual_review').length):'—';
   el('next').disabled=!key||items.length!==100;
 }
+function closeDetail(){detailGeneration++;selected='';reportCursor='';el('detail').hidden=true;el('allocations').replaceChildren();el('reports').replaceChildren();}
 function disconnect(message='Não conectado'){
-  generation++;key='';items=[];cursor='';el('token').value='';el('status').textContent=message;render();
+  const old=key;generation++;key='';items=[];cursor='';el('token').value='';el('otp').value='';el('status').textContent=message;closeDetail();render();
+  if(old.startsWith('session_'))request('/v1/admin/session',{method:'DELETE'},old).catch(()=>{});
 }
 async function load(after=''){
-  const run=++generation;
+  const run=++generation;closeDetail();
   try{
-    const res=await fetch('/v1/overview?after='+encodeURIComponent(after),{headers:{Authorization:'Bearer '+key},cache:'no-store'});
-    if(!res.ok)throw new Error('Acesso não autorizado ou falha na consulta');
-    const data=await res.json();if(run!==generation)return;
+    const data=await request('/v1/overview?after='+encodeURIComponent(after));
+    if(run!==generation)return;
     items=data.items;cursor=items.at(-1)?.id??'';el('status').textContent='Conectado · somente leitura';render();
-  }catch{if(run===generation)disconnect('Não foi possível consultar. Verifique o token.');}
+  }catch{if(run===generation)disconnect('Não foi possível consultar. Verifique o acesso.');}
 }
-el('connect').addEventListener('click',()=>{key=el('token').value||key;el('token').value='';if(key)load();});
+async function connect(){
+  const entered=el('token').value,otp=el('otp').value;
+  el('token').value='';el('otp').value='';
+  if(!entered){if(key)load();return;}
+  disconnect('Conectando…');const run=++generation;
+  try{
+    const next=otp?(await request('/v1/admin/session',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({code:otp})},entered)).token:entered;
+    if(run!==generation){if(next.startsWith('session_'))request('/v1/admin/session',{method:'DELETE'},next).catch(()=>{});return;}
+    key=next;await load();
+  }catch{if(run===generation)disconnect('Não foi possível autenticar. Verifique token e código.');}
+}
+async function listReports(id,run,after=''){
+  const data=await request('/v1/reconciliation/'+encodeURIComponent(id)+'?after='+encodeURIComponent(after));
+  if(run!==detailGeneration)return;
+  for(const x of data.items){
+    const li=document.createElement('li');li.textContent=x.reportId+' · '+(labels[x.comparison.result]??x.comparison.result)+' · '+x.createdAt;
+    for(const d of x.comparison.differences){const small=document.createElement('small');small.textContent=d.code+' · esperado: '+String(d.expected)+' · recebido: '+String(d.actual);li.append(small);}
+    el('reports').append(li);
+  }
+  reportCursor=data.items.at(-1)?.reportId??'';el('moreReports').disabled=data.items.length!==100;
+}
+async function details(id){
+  closeDetail();selected=id;const run=++detailGeneration;el('detail').hidden=false;el('detailStatus').textContent='Consultando…';el('moreReports').disabled=true;
+  try{
+    const data=await request('/v1/receivables/'+encodeURIComponent(id));
+    if(run!==detailGeneration)return;
+    el('detailTitle').textContent='Recebíveis previstos · '+data.reference;
+    el('detailStatus').textContent=(labels[data.reconciliation]??data.reconciliation)+' · '+data.reportCount+' relatório(s) · sem custódia';
+    for(const a of data.items){const tr=document.createElement('tr');for(const v of [a.recipientId,money(a.grossCents),money(a.feeCents),money(a.netCents)])cell(tr,v);el('allocations').append(tr);}
+    await listReports(id,run);
+  }catch{if(run===detailGeneration)el('detailStatus').textContent='Não foi possível consultar os detalhes.';}
+}
+el('connect').addEventListener('click',connect);
 el('disconnect').addEventListener('click',()=>disconnect());
 el('filter').addEventListener('change',render);
+el('kind').addEventListener('change',render);
 el('next').addEventListener('click',()=>load(cursor));
+el('closeDetail').addEventListener('click',closeDetail);
+el('moreReports').addEventListener('click',()=>{const id=selected,run=detailGeneration;el('moreReports').disabled=true;listReports(id,run,reportCursor).catch(()=>{if(run===detailGeneration)el('detailStatus').textContent='Falha ao consultar próxima página.';});});
 render();

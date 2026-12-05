@@ -2,7 +2,9 @@
 import {createHash} from 'node:crypto';
 import {identifier,fail} from './split.mjs';
 import {reconcile} from './reconciliation.mjs';
-import {exact} from './security.mjs';
+import {normalizeEvent} from './evidence.mjs';
+export {normalizeEvent} from './evidence.mjs';
+import {reportInput,compareReport,receivables,emptyCounts} from './reports.mjs';
 export const transitions=Object.freeze({queued:Object.freeze(['pending']),pending:Object.freeze(['settled','failed','manual_review']),settled:Object.freeze(['manual_review']),failed:Object.freeze(['manual_review']),manual_review:Object.freeze([])});
 export function transition(from,to){
   if(from===to&&Object.hasOwn(transitions,from))return from;
@@ -11,15 +13,6 @@ export function transition(from,to){
 }
 export function simulate(operation){
   return {provider:'simulator',providerReference:'sim-'+operation.id,operationReference:operation.reference,status:'pending',currency:'BRL',grossCents:operation.totalCents,feeCents:operation.feeCents,allocations:[]};
-}
-export function normalizeEvent(input){
-  exact(input,['eventId','evidence']);const eventId=identifier(input.eventId,'eventId');
-  const e=input.evidence;
-  exact(e,['provider','providerReference','operationReference','status','currency','grossCents','feeCents','allocations']);
-  if(e.provider!=='simulator')fail('Somente simulador');
-  if(!Array.isArray(e.allocations))fail('Alocações obrigatórias');
-  for(const a of e.allocations)exact(a,['recipientId','netCents']);
-  return {eventId,evidence:{provider:e.provider,providerReference:e.providerReference,operationReference:e.operationReference,status:e.status,currency:e.currency,grossCents:e.grossCents,feeCents:e.feeCents,allocations:e.allocations.map(a=>({recipientId:a.recipientId,netCents:a.netCents})).sort((a,b)=>String(a.recipientId).localeCompare(String(b.recipientId)))}};
 }
 export function installFinancial(db,{tx,audit,serialize,Conflict,Missing}){
   db.exec(`
@@ -33,6 +26,12 @@ export function installFinancial(db,{tx,audit,serialize,Conflict,Missing}){
     CREATE TABLE IF NOT EXISTS financial_events(
       event_id TEXT PRIMARY KEY, operation_id TEXT NOT NULL REFERENCES financial_states(operation_id),
       fingerprint TEXT NOT NULL, result TEXT NOT NULL, created_at TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS settlement_reports(
+      report_id TEXT PRIMARY KEY, operation_id TEXT NOT NULL REFERENCES financial_states(operation_id),
+      fingerprint TEXT NOT NULL, result TEXT NOT NULL, created_at TEXT NOT NULL);
+    CREATE INDEX IF NOT EXISTS settlement_report_operation ON settlement_reports(operation_id,report_id);
+    CREATE TRIGGER IF NOT EXISTS settlement_reports_no_update BEFORE UPDATE ON settlement_reports BEGIN SELECT RAISE(ABORT,'report append only'); END;
+    CREATE TRIGGER IF NOT EXISTS settlement_reports_no_delete BEFORE DELETE ON settlement_reports BEGIN SELECT RAISE(ABORT,'report append only'); END;
   `);
   const now=()=>new Date().toISOString();
   const state=id=>db.prepare('SELECT * FROM financial_states WHERE operation_id=?').get(id);
@@ -47,7 +46,37 @@ export function installFinancial(db,{tx,audit,serialize,Conflict,Missing}){
     identifier(id);const s=state(id);if(!s)throw new Missing('Estado não encontrado');
     return {operationId:id,state:s.state,providerReference:s.provider_reference,updatedAt:s.updated_at,mode:'simulation_only'};
   }
+  function operation(id){
+    identifier(id);const row=db.prepare('SELECT * FROM operations WHERE id=?').get(id);
+    if(!row)throw new Missing('Operação não encontrada');return serialize(row);
+  }
+  function counts(id){
+    const out=emptyCounts();
+    for(const r of db.prepare("SELECT json_extract(result,'$.comparison.result') AS category,count(*) AS n FROM settlement_reports WHERE operation_id=? GROUP BY category").all(id)){
+      out[r.category]=r.n;out.total+=r.n;
+    }
+    return out;
+  }
   return {
+    importReport(input){
+      const {reportId,evidence,fingerprint}=reportInput(input);
+      return tx(()=>{
+        const old=db.prepare('SELECT * FROM settlement_reports WHERE report_id=?').get(reportId);
+        if(old){if(old.fingerprint!==fingerprint)throw new Conflict('Relatório reutilizado com outros dados');return {...JSON.parse(old.result),replayed:true};}
+        const row=byRef(identifier(evidence.operationReference));if(!row)throw new Missing('Operação não encontrada');
+        const op=serialize(row),financial=getFinancial(op.id);
+        const comparison=compareReport(op,financial,evidence);
+        const result={reportId,operationId:op.id,evidence,comparison,replayed:false};
+        db.prepare('INSERT INTO settlement_reports VALUES(?,?,?,?,?)').run(reportId,op.id,fingerprint,JSON.stringify(result),now());
+        audit('simulation.report_compared',op.id);
+        return result;
+      });
+    },
+    getReceivables(id){return tx(()=>receivables(operation(id),getFinancial(id),counts(id)));},
+    listReports(id,after=''){
+      if(after!=='')identifier(after,'cursor');
+      return tx(()=>{getFinancial(id);return db.prepare('SELECT report_id,result,created_at FROM settlement_reports WHERE operation_id=? AND report_id>? ORDER BY report_id LIMIT 100').all(id,after).map(x=>({reportId:x.report_id,createdAt:x.created_at,comparison:JSON.parse(x.result).comparison,evidence:JSON.parse(x.result).evidence}));});
+    },
     enqueue(id){
       db.prepare("INSERT INTO financial_states(operation_id,state,updated_at) VALUES(?,'queued',?)").run(id,now());
       db.prepare('INSERT INTO financial_outbox(operation_id) VALUES(?)').run(id);

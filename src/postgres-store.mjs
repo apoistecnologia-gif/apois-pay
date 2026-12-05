@@ -4,6 +4,7 @@ import {calculateSplit,identifier,fail} from './split.mjs';
 import {Conflict,Missing} from './store.mjs';
 import {simulate,normalizeEvent,transition,resolveEvidenceState} from './financial.mjs';
 import {reconcile} from './reconciliation.mjs';
+import {reportInput,compareReport,receivables,emptyCounts} from './reports.mjs';
 const hash=x=>createHash('sha256').update(JSON.stringify(x)).digest('hex');
 const roles=new Set(['driver','merchant','courier','platform']);
 const row=async(c,sql,args=[])=> (await c.query(sql,args)).rows[0];
@@ -51,6 +52,35 @@ export async function openPostgresStore({password,port=55432}={}){
   };
   try{await tx(c=>c.query('SELECT id FROM operations LIMIT 0'));}catch(e){await pool.end();throw e;}
   return {
+    importReport(input){
+      const {reportId,evidence,fingerprint}=reportInput(input);
+      return tx(async c=>{
+        await lock(c,'report:simulator:'+reportId);
+        const old=await row(c,'SELECT * FROM settlement_reports WHERE report_id=$1',[reportId]);
+        if(old){if(old.fingerprint!==fingerprint)throw new Conflict('Relatório reutilizado com outros dados');return {...old.result,replayed:true};}
+        const r=await row(c,'SELECT * FROM operations WHERE reference=$1 FOR UPDATE',[identifier(evidence.operationReference)]);
+        if(!r)throw new Missing('Operação não encontrada');
+        const comparison=compareReport(await serialize(c,r),stateOut(r),evidence);
+        const result={reportId,operationId:r.id,evidence,comparison,replayed:false};
+        await c.query('INSERT INTO settlement_reports(report_id,operation_id,fingerprint,result) VALUES($1,$2,$3,$4::jsonb)',[reportId,r.id,fingerprint,JSON.stringify(result)]);
+        await audit(c,'simulation.report_compared',r.id);return result;
+      });
+    },
+    getReceivables(id){
+      return tx(async c=>{
+        const r=await operationRow(c,id,true),counts=emptyCounts();
+        const groups=(await c.query("SELECT result->'comparison'->>'result' AS category,count(*) AS n FROM settlement_reports WHERE operation_id=$1 GROUP BY category",[r.id])).rows;
+        for(const x of groups){counts[x.category]=Number(x.n);counts.total+=Number(x.n);}
+        return receivables(await serialize(c,r),stateOut(r),counts);
+      });
+    },
+    listReports(id,after=''){
+      if(after!=='')identifier(after,'cursor');
+      return tx(async c=>{
+        const r=await operationRow(c,id);
+        return (await c.query('SELECT report_id,result,created_at FROM settlement_reports WHERE operation_id=$1 AND report_id>$2 ORDER BY report_id LIMIT 100',[r.id,after])).rows.map(x=>({reportId:x.report_id,createdAt:iso(x.created_at),comparison:x.result.comparison,evidence:x.result.evidence}));
+      });
+    },
     register(input){
       const id=identifier(input?.id),role=input?.role;if(!roles.has(role))fail('Papel inválido');
       return tx(async c=>{

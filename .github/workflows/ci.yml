@@ -51,6 +51,7 @@ jobs:
         run: |
           docker exec -i "$CONTAINER_ID" psql -U apois_hml -d apois_pay_hml -v ON_ERROR_STOP=1 < db/postgres/001_hml.sql
           docker exec -i "$CONTAINER_ID" psql -U apois_hml -d apois_pay_hml -v ON_ERROR_STOP=1 < db/postgres/002_runtime.sql
+          docker exec -i "$CONTAINER_ID" psql -U apois_hml -d apois_pay_hml -v ON_ERROR_STOP=1 < db/postgres/003_reports.sql
           docker exec -i "$CONTAINER_ID" psql -U apois_hml -d apois_pay_hml -v ON_ERROR_STOP=1 < db/postgres/smoke.sql
       - uses: actions/setup-node@v4
         with:
@@ -63,3 +64,17 @@ jobs:
           APOIS_PAY_PG_TEST: '1'
           APOIS_PAY_HML_APP_PASSWORD: ci-only-app-disposable-not-a-secret
         run: node --test test/postgres.test.mjs
+      - name: Backup and restore isolated synthetic records
+        env:
+          CONTAINER_ID: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          docker exec "$CONTAINER_ID" pg_dump -U apois_hml -d apois_pay_hml -n apois_pay_hml -Fc > "$RUNNER_TEMP/apois-hml.dump"
+          docker exec "$CONTAINER_ID" createdb -U apois_hml apois_pay_restore_hml
+          docker exec -i "$CONTAINER_ID" pg_restore -U apois_hml -d apois_pay_restore_hml --exit-on-error < "$RUNNER_TEMP/apois-hml.dump"
+          for DB in apois_pay_hml apois_pay_restore_hml; do
+            docker exec "$CONTAINER_ID" psql -U apois_hml -d "$DB" -v ON_ERROR_STOP=1 -Atc "SELECT (SELECT count(*) FROM apois_pay_hml.operations),(SELECT count(*) FROM apois_pay_hml.evidence),(SELECT count(*) FROM apois_pay_hml.settlement_reports),(SELECT count(*) FROM apois_pay_hml.audit),(SELECT sum(gross_cents) FROM apois_pay_hml.operations)" > "$RUNNER_TEMP/$DB.counts"
+          done
+          diff "$RUNNER_TEMP/apois_pay_hml.counts" "$RUNNER_TEMP/apois_pay_restore_hml.counts"
+          cat "$RUNNER_TEMP/apois_pay_restore_hml.counts"
+          rm -f "$RUNNER_TEMP/apois-hml.dump" "$RUNNER_TEMP/"apois_pay*.counts

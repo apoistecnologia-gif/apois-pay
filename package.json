@@ -1,6 +1,6 @@
 {
   "name": "apois-pay",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "private": true,
   "type": "module",
   "engines": {
@@ -9,7 +9,7 @@
   "scripts": {
     "start": "node src/server.mjs",
     "test": "node --test",
-    "check": "node --check src/server.mjs && node --check src/store.mjs && node --check src/split.mjs && node --check src/reconciliation.mjs && node --check src/security.mjs && node --check src/financial.mjs && node --check public/admin.mjs && node --check src/postgres-store.mjs"
+    "check": "node --check src/server.mjs && node --check src/store.mjs && node --check src/split.mjs && node --check src/reconciliation.mjs && node --check src/security.mjs && node --check src/financial.mjs && node --check public/admin.mjs && node --check src/postgres-store.mjs && node --check src/reports.mjs && node --check src/admin-security.mjs && node --check src/evidence.mjs && node --check src/client-hml.mjs"
   },
   "dependencies": {
     "pg": "8.23.1"

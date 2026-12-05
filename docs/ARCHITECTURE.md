@@ -26,3 +26,6 @@ Contrato comercial compatível, credenciais sandbox e produção segregadas, tes
 
 ## Extensão 0.3
 Ver HML-0.3.md para rotas, perfis, simulação e limites. A API continua local e oferece SQLite padrão ou PostgreSQL descartável em loopback, com transações e papel restrito. Consultar CI para evidências; não há migração de dados. O estado de cálculo original permanece imutável.
+
+## Extensão 0.4
+Consultar HML-0.4.md: projeção de recebíveis, relatórios independentes simulados, MFA local, contrato backend e backup/restore sintético.

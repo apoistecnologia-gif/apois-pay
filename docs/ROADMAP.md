@@ -22,3 +22,8 @@ Sem custódia, sem comissão por corrida ou entrega, mensalidades separadas, sem
 - Núcleo SQLite e opção PostgreSQL local com RBAC por modalidade, outbox atômico, adaptador simulado, eventos HMAC e estados financeiros separados do cálculo.
 - Painel somente leitura local e schema PostgreSQL descartável com CI próprio; verificar execução do HEAD. API oferece opção PostgreSQL local, sem migração de dados.
 - Pesquisa oficial de PSP em PSP-RESEARCH.md. Próximos bloqueios: backup e restore, ampliação de testes concorrentes, identidade administrativa/MFA, sandbox real com credenciais segregadas e integração dos backends em HML.
+
+## 0.4
+- Projeção de recebíveis, relatórios simulados independentes, MFA local opcional, sessões curtas, limite de tráfego e detalhes do painel.
+- Contrato executável para backends HML, testes de restore sintético; verificar CI do HEAD. Sem integração PSP/autorização de produção.
+- Próximos: sandbox oficial com segregação de segredos, integração efetiva dos backends, revisão contábil/regulatória, autenticação administrativa individual e controles distribuídos.
