@@ -1,0 +1,85 @@
+import {DatabaseSync} from 'node:sqlite';
+import {randomUUID,createHash} from 'node:crypto';
+import {calculateSplit,identifier,fail} from './split.mjs';
+export class Conflict extends Error {}
+export class Missing extends Error {}
+const roles=new Set(['driver','merchant','courier','platform']);
+const json=JSON.stringify;
+const hash=value=>createHash('sha256').update(json(value)).digest('hex');
+export function openStore(path){
+  const db=new DatabaseSync(path);
+  db.exec(`
+  PRAGMA foreign_keys=ON;
+  PRAGMA busy_timeout=5000;
+  PRAGMA journal_mode=WAL;
+  CREATE TABLE IF NOT EXISTS recipients(
+    id TEXT PRIMARY KEY, role TEXT NOT NULL CHECK(role IN ('driver','merchant','courier','platform')),
+    active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0,1)), created_at TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS operations(
+    id TEXT PRIMARY KEY, reference TEXT NOT NULL UNIQUE, idem TEXT NOT NULL UNIQUE,
+    fingerprint TEXT NOT NULL, payload TEXT NOT NULL,
+    status TEXT NOT NULL CHECK(status='calculated_only'), created_at TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS audit(
+    seq INTEGER PRIMARY KEY AUTOINCREMENT, action TEXT NOT NULL, target TEXT NOT NULL, created_at TEXT NOT NULL);
+  CREATE TRIGGER IF NOT EXISTS audit_no_update BEFORE UPDATE ON audit BEGIN SELECT RAISE(ABORT,'audit append only'); END;
+  CREATE TRIGGER IF NOT EXISTS audit_no_delete BEFORE DELETE ON audit BEGIN SELECT RAISE(ABORT,'audit append only'); END;
+  `);
+  const now=()=>new Date().toISOString();
+  const tx=fn=>{db.exec('BEGIN IMMEDIATE');try{const value=fn();db.exec('COMMIT');return value;}catch(e){db.exec('ROLLBACK');throw e;}};
+  const audit=(action,target)=>db.prepare('INSERT INTO audit(action,target,created_at) VALUES(?,?,?)').run(action,target,now());
+  const recipient=id=>db.prepare('SELECT id,role,active,created_at FROM recipients WHERE id=?').get(id);
+  const serialize=row=>({id:row.id,reference:row.reference,createdAt:row.created_at,...JSON.parse(row.payload)});
+  return {
+    register(input){
+      const id=identifier(input?.id),role=input?.role;
+      if(!roles.has(role)) fail('Papel inválido');
+      return tx(()=>{
+        const existing=recipient(id);
+        if(existing){if(existing.role!==role) throw new Conflict('Recebedor já possui outro papel');return existing;}
+        db.prepare('INSERT INTO recipients(id,role,created_at) VALUES(?,?,?)').run(id,role,now());
+        audit('recipient.registered',id);
+        return recipient(id);
+      });
+    },
+    setActive(id,active){
+      identifier(id);
+      if(typeof active!=='boolean') fail('active deve ser booleano');
+      return tx(()=>{
+        const old=recipient(id);if(!old)throw new Missing('Recebedor não encontrado');
+        if(old.active!==Number(active)){
+          db.prepare('UPDATE recipients SET active=? WHERE id=?').run(Number(active),id);
+          audit(active?'recipient.enabled':'recipient.disabled',id);
+        }
+        return recipient(id);
+      });
+    },
+    create(input,key){
+      identifier(key,'Idempotency-Key');
+      const reference=identifier(input?.reference,'reference');
+      const split=calculateSplit(input);
+      const fingerprint=hash({reference,split});
+      return tx(()=>{
+        const old=db.prepare('SELECT * FROM operations WHERE idem=?').get(key);
+        if(old){if(old.fingerprint!==fingerprint)throw new Conflict('Chave reutilizada com outros dados');return {replayed:true,operation:serialize(old)};}
+        if(db.prepare('SELECT id FROM operations WHERE reference=?').get(reference))throw new Conflict('Referência já registrada');
+        for(const a of split.allocations){
+          const r=recipient(a.recipientId);
+          if(!r||!r.active||r.role!==a.role)fail('Recebedor inexistente, inativo ou incompatível');
+        }
+        const id=randomUUID(),created_at=now(),payload=json(split);
+        db.prepare('INSERT INTO operations(id,reference,idem,fingerprint,payload,status,created_at) VALUES(?,?,?,?,?,?,?)').run(id,reference,key,fingerprint,payload,split.status,created_at);
+        audit('operation.calculated',id);
+        return {replayed:false,operation:serialize({id,reference,created_at,payload})};
+      });
+    },
+    get(id){
+      identifier(id);const row=db.prepare('SELECT * FROM operations WHERE id=?').get(id);
+      if(!row)throw new Missing('Operação não encontrada');return serialize(row);
+    },
+    listAudit(after=0){
+      if(!Number.isSafeInteger(after)||after<0)fail('Cursor inválido');
+      return db.prepare('SELECT seq,action,target,created_at FROM audit WHERE seq>? ORDER BY seq LIMIT 100').all(after);
+    },
+    close(){db.close();}
+  };
+}

@@ -1,0 +1,14 @@
+{
+  "name": "apois-pay",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "scripts": {
+    "start": "node src/server.mjs",
+    "test": "node --test",
+    "check": "node --check src/server.mjs && node --check src/store.mjs && node --check src/split.mjs"
+  }
+}

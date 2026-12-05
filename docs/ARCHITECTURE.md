@@ -1,0 +1,25 @@
+# Arquitetura de homologação 0.2
+
+Fluxo: backend Corridas/Entregas (futuro) → API APOIS PAY → validação de recebedores e cálculo em centavos → persistência da simulação → adaptador PSP (futuro) → liquidação pelo PSP.
+
+O protótipo não conhece CPF, conta bancária, cartão, credencial PSP, saldo disponível ou dinheiro real. A referência é um identificador opaco gerado pelo backend. O custo é um valor hipotético de entrada; na produção virá de regras contratuais verificadas e o total/recebedores virão do pedido autorizado, nunca do aplicativo do consumidor.
+
+## Contrato API local
+- GET /health: modo de simulação.
+- POST /v1/recipients: id, role (driver, merchant, courier, platform).
+- PATCH /v1/recipients/:id: active boolean.
+- POST /v1/split/preview: kind, totalCents, feeCents, feePayerId, recipients[{id,role,grossCents}].
+- POST /v1/operations: campos anteriores + reference, cabeçalho Idempotency-Key obrigatório.
+- GET /v1/operations/:id.
+- GET /v1/audit?after=0: até 100 eventos, cursor seq.
+- Exceto health, todas exigem Authorization: Bearer <token>. POST/PATCH: application/json.
+- 400 entrada inválida, 401 sem autenticação, 404 inexistente, 409 conflito, 500 falha interna.
+
+## Modelo de persistência
+SQLite local com transações BEGIN IMMEDIATE, referências e chaves únicas. Auditoria append-only no nível da aplicação/SQLite; não é imutabilidade contra administrador do banco. Sem saldos ou lançamentos de liquidação. Idempotência limitada a uma instância lógica do banco.
+
+## Próxima fase
+Separação de papéis e identidades de serviço, RBAC, TLS, rate limiting e proteção de segredos, PostgreSQL com migrações e backup, outbox, cadastro/KYC no PSP, validação de assinaturas de webhooks e prevenção de replay, máquina de estados e conciliação com extratos do PSP. Estados reais só mediante evidência do PSP; nenhum estorno/repasse automático sem homologação. Precisão e política de tarifas e estornos devem ser acordadas. Avaliar LGPD, PCI DSS e enquadramento regulatório com instituição e assessoria. Não expor o protótipo à internet. Não receber recursos de terceiros na conta própria.
+
+## Critérios de produção
+Contrato comercial compatível, credenciais sandbox e produção segregadas, testes de falhas/timeout e concorrência, assinatura/replay, reconciliação independente, chargebacks, estornos parciais, observabilidade, recuperação, auditoria de segurança e aprovação explícita. Não alterar sistemas ativos até homologar.
