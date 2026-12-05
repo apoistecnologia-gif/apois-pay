@@ -8,3 +8,5 @@ POST /v1/tariff-profiles (admin) registra {id,version,kind,fixedCents,basisPoint
 APOIS_PAY_SIMULATOR_WORKER=true habilita worker local opcional (padrão false). Processa uma operação por vez; erro de drain atômico mantém item na fila, retenta com backoff limitado a 30 segundos por padrão. Métricas de worker em GET /v1/monitoring são voláteis; não há retry durável de PSP, dead-letter, cobrança externa ou garantia de recuperação de falhas permanentes. Encerramento aguarda processamento local em andamento. Nunca conectar PSP real ao worker.
  
 Painel mostra livro por recebedor e exportação CSV com autenticação. Nenhum segredo, dado de cartão, conta bancária ou transferência. MFA permanece local opcional. Não há deploy ou integração externa autenticada.
+
+CI inclui download CSV real no navegador Chromium e tentativa direta de exceder parcela via papel PostgreSQL restrito. Conferir resultados do HEAD.

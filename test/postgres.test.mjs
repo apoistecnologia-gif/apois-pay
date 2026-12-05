@@ -130,5 +130,14 @@ test('PostgreSQL real: catálogo imutável e ajustes por recebedor concorrentes'
   assert.equal(outcomes.filter(x=>x.status==='fulfilled').length,1);
   assert.ok(outcomes.find(x=>x.status==='rejected').reason instanceof Conflict);
   const l=await s.ledger(op.id);assert.equal(l.items[1].unadjustedGrossCents,100);assert.equal(l.refundCents,200);
+  const {Pool}=await import('pg');
+  const pool=new Pool({host:'127.0.0.1',port:55432,database:'apois_pay_hml',user:'apois_pay_app',password:process.env.APOIS_PAY_HML_APP_PASSWORD});
+  const c=await pool.connect();
+  try{
+    await c.query('SET ROLE apois_pay_runtime');
+    await assert.rejects(c.query("INSERT INTO apois_pay_hml.simulated_adjustments(adjustment_id,operation_id,type,amount_cents,fingerprint,result) VALUES('pg-direct-overflow',$1,'refund',101,repeat('a',64),$2::jsonb)",[op.id,JSON.stringify({allocations:[{recipientId:'pg-ledger-courier',amountCents:101}]})]),e=>e.code==='P0001');
+    await assert.rejects(c.query("UPDATE apois_pay_hml.tariff_profiles SET profile=profile"),e=>e.code==='42501');
+  }finally{c.release();await pool.end();}
+  assert.equal((await s.ledger(op.id)).refundCents,200);
  }finally{await s.close();}
 });

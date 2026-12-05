@@ -51,6 +51,12 @@ try{
   assert.ok(await evaluate("document.documentElement.scrollWidth<=innerWidth"));
   await evaluate("document.querySelector('#rows button').click();true");
   await until(()=>evaluate("document.getElementById('allocations').children.length===1&&document.getElementById('adjustmentSummary').innerText.includes('Estornos')"));
+  await until(()=>evaluate("document.getElementById('ledgerRows').children.length===1&&!document.getElementById('exportLedger').disabled"));
+  assert.ok(await evaluate("document.getElementById('ledgerRows').innerText.includes('12,34')"));
+  await rpc('Page.setDownloadBehavior',{behavior:'allow',downloadPath:dir});
+  await evaluate("document.getElementById('exportLedger').click();true");
+  const csv=await until(()=>{try{return readFileSync(join(dir,'apois-pay-hml-ledger.csv'),'utf8');}catch{return null;}});
+  assert.match(csv,/hml-browser-driver/);assert.match(csv,/unadjusted_gross_cents/);
   await rpc('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});
   await until(()=>evaluate("innerWidth===390"));
   assert.ok(await evaluate("document.documentElement.scrollWidth<=innerWidth"));
@@ -58,7 +64,7 @@ try{
   await evaluate("document.getElementById('disconnect').click();true");
   assert.ok(await evaluate("document.getElementById('monitorKinds').children.length===0&&document.getElementById('rows').children.length===0&&document.getElementById('detail').hidden"));
   assert.equal(errors.length,0);
-  console.log('PASS browser: Chromium 1280px e 390px, login, monitoramento, detalhes e logout; sem exceções JS ou overflow horizontal da página.');
+  console.log('PASS browser: Chromium 1280px e 390px, login, monitoramento, livro financeiro, download CSV, detalhes e logout; sem exceções JS ou overflow horizontal da página.');
 }finally{
   ws?.close();if(chrome){chrome.kill();if(chrome.exitCode===null)await Promise.race([once(chrome,'exit').catch(()=>{}),sleep(2000)]);}
   await new Promise(resolve=>server.close(resolve));store.close();rmSync(dir,{recursive:true,force:true,maxRetries:3});
