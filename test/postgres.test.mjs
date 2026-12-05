@@ -188,3 +188,21 @@ test('PostgreSQL real: passo TOTP persistente concorrente e ator de auditoria', 
  }finally{await s.close();}
  const reopened=await openPostgresStore({password:process.env.APOIS_PAY_HML_APP_PASSWORD});try{assert.equal(await reopened.consumeOperatorStep(id,100),false);}finally{await reopened.close();}
 });
+
+test('PostgreSQL real: fila e evidência sobrevivem a reabertura do pool', {skip:!enabled},async()=>{
+ const options={password:process.env.APOIS_PAY_HML_APP_PASSWORD,requireFinancialProfile:true};let s=await openPostgresStore(options);
+ const recipientId='hml-pg-rc-driver';let operation;
+ try{
+  await s.register({id:recipientId,role:'driver'});
+  await s.registerRecipientFinance({recipientId,version:1,status:'pending',reason:'initial_review'});
+  await s.registerRecipientFinance({recipientId,version:2,status:'approved',reason:'fixture_verified'});
+  const input={reference:'hml-pg-rc-ride',kind:'ride',totalCents:1234,feeCents:12,feePayerId:recipientId,recipients:[{id:recipientId,role:'driver',grossCents:1234}]};
+  operation=(await s.create(input,'hml-pg-rc-key')).operation;await s.close();s=await openPostgresStore(options);
+  assert.equal((await s.create(input,'hml-pg-rc-key')).operation.id,operation.id);
+  for(let i=0;i<30&&(await s.getFinancial(operation.id)).state==='queued';i++)await s.drain();
+  assert.equal((await s.getFinancial(operation.id)).state,'pending');await s.close();s=await openPostgresStore(options);
+  const event={eventId:'hml-pg-rc-settle',evidence:{...simulate(operation),status:'settled',allocations:[{recipientId,netCents:1222}]}};
+  await s.ingest(event);await s.close();s=await openPostgresStore(options);
+  assert.equal((await s.ingest(event)).replayed,true);assert.equal((await s.getFinancial(operation.id)).state,'settled');
+ }finally{await s.close();}
+});

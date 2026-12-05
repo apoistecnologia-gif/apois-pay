@@ -44,3 +44,6 @@ Ver HML-0.8.md: perfis fictícios, controle de elegibilidade de novos cálculos 
 
 ## Extensão 0.9
 Identidade local individual e auditoria transacional por ator (HML-0.9.md); plano de continuidade e bloqueios para operação real (CONTINUITY-HML.md).
+
+## 1.0 RC
+Configuração estrita CLI e testes de carga/reinício descritos em HML-1.0-RC.md. A execução permanece local, sem dinheiro real.

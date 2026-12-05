@@ -1,19 +1,4 @@
-# Executar somente localmente
-
-Requer Node 22.13+ ou Node 24. Instale as dependências travadas com npm ci --ignore-scripts. SQLite usa o módulo nativo node:sqlite; em Node 22 pode emitir aviso experimental.
-
-```bash
-npm test
-export APOIS_PAY_API_TOKEN="$(node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))")"
-npm start
-```
-
-Em PowerShell: `$env:APOIS_PAY_API_TOKEN = node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"` e `npm start`.
-
-A API escuta somente 127.0.0.1:3215 por padrão. Use dados fictícios. O arquivo SQLite local não deve ser enviado ao GitHub.
-
-Não há deploy, PSP integrado, dinheiro real nem API pública. O painel local somente leitura está em /admin. Para PostgreSQL descartável, veja HML-0.3.md. Consulte ARCHITECTURE.md para o contrato e as lacunas.
-
-Para MFA, recebíveis, relatórios e cliente de backend, consulte HML-0.4.md.
-
-Para ajustes fictícios e migração 004, consulte HML-0.5.md.
+# Execução local — 1.0 RC
+Node 22.13+ ou 24. npm ci --ignore-scripts, npm test. O comando npm start usa HML estrito por padrão: APOIS_PAY_HML_OPERATORS_JSON com operadores fictícios individuais e TOTP, sem token administrativo compartilhado, APOIS_PAY_REQUIRE_FINANCIAL_PROFILE=true. Gerar segredos aleatórios localmente, configurar por canal seguro, nunca no chat ou Git. Ver HML-0.9.md e HML-1.0-RC.md. O painel está em http://127.0.0.1:3215/admin. Não expor a rede.
+ 
+Somente para reproduzir fixtures legadas isoladas: APOIS_PAY_HML_MODE=legacy-fixtures e APOIS_PAY_REQUIRE_FINANCIAL_PROFILE=false, token aleatório exclusivo APOIS_PAY_API_TOKEN. Nunca usar em piloto externo. Código de testes instancia makeServer diretamente com configuração de teste. PostgreSQL usa banco apois_pay_hml, usuário restrito e migrações 001–007; compose.hml.yml é descartável (tmpfs). Worker desativado por padrão. Nenhuma operação real ou deploy.

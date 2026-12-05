@@ -15,7 +15,7 @@ const store=openStore(':memory:');
 const token='test-browser-auditor-'+ 'a'.repeat(32);
 const admin={id:'hml-op-browser-admin',role:'admin',token:'test-browser-admin-'+ 'b'.repeat(40),totpHex:'11'.repeat(20)};
 const auditor={id:'hml-op-browser-auditor',role:'auditor',token,totpHex:'22'.repeat(20)};
-const server=makeServer({store,operators:[admin,auditor],loginLimit:10});
+const server=makeServer({store,operators:[admin,auditor],strict:true,loginLimit:10});
 let chrome,ws,chromeError;let seq=0;const pending=new Map(),errors=[];
 async function until(fn){
   for(let i=0;i<300;i++){if(chromeError)throw chromeError;const x=await fn();if(x)return x;await sleep(100);}

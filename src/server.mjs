@@ -8,6 +8,7 @@ import {authenticate,mayKind,mayWrite,verifySignature,secret,exact,operationInpu
 import {adminSessions,fixedWindowLimiter} from './admin-security.mjs';
 import {operatorSessions} from './operator-security.mjs';
 import {withActor} from './audit-context.mjs';
+import {hmlConfig} from './hml-config.mjs';
 import {readFileSync} from 'node:fs';
 import {pathToFileURL} from 'node:url';
 import {InputError,calculateSplit} from './split.mjs';
@@ -20,6 +21,7 @@ function send(res,status,data){
 }
 async function rawBody(req){
   if(!/^application\/json(?:;|$)/i.test(req.headers['content-type']||''))throw new InputError('Content-Type deve ser application/json');
+  if(Number(req.headers['content-length']||0)>MAX)throw new InputError('Corpo excede limite');
   const chunks=[];let size=0;
   for await(const chunk of req){size+=chunk.length;if(size>MAX)throw new InputError('Corpo excede limite');chunks.push(chunk);}
   return Buffer.concat(chunks);
@@ -30,8 +32,10 @@ function parse(raw){
   return data;
 }
 async function body(req){return parse(await rawBody(req));}
-export function makeServer({store,token,tokens,webhookKey,reportKey,adjustmentKey,adminTotpSecret,operators,worker,rateLimit=600,loginLimit=5}){
+export function makeServer({store,token,tokens,webhookKey,reportKey,adjustmentKey,adminTotpSecret,operators,worker,strict=false,rateLimit=600,loginLimit=5}){
   const suppliedTokens=tokens??(token?{admin:token}:{});
+  if(Object.values(suppliedTokens).some(v=>typeof v==='string'&&v.startsWith('session_')))throw new Error('Prefixo de sessão reservado');
+  if(strict&&(operators===undefined||suppliedTokens.admin||suppliedTokens.auditor||adminTotpSecret))throw new Error('Configuração de acesso estrito inválida');
   const auth=operators!==undefined&&Object.keys(suppliedTokens).length===0?()=>null:authenticate(suppliedTokens);
   if(webhookKey){secret(webhookKey);if(Object.values(tokens??{admin:token}).includes(webhookKey))throw new Error('Segredo webhook deve ser distinto');}
   if(reportKey){secret(reportKey);if([webhookKey,...Object.values(tokens??{admin:token})].includes(reportKey))throw new Error('Segredo de relatório deve ser distinto');}
@@ -46,6 +50,10 @@ export function makeServer({store,token,tokens,webhookKey,reportKey,adjustmentKe
   const denied=res=>send(res,403,{error:'Permissão insuficiente'});
   const server=createServer(async(req,res)=>{
     try{
+      // Prevent DNS rebinding and absolute-form requests against the loopback service.
+      const host=req.headers.host??'';
+      if(!/^(?:127\.0\.0\.1|localhost)(?::[0-9]{1,5})?$/.test(host)||!req.url?.startsWith('/')||req.url.startsWith('//'))return send(res,400,{error:'Host ou caminho inválido'});
+      res.setHeader('Referrer-Policy','no-referrer');res.setHeader('X-Frame-Options','DENY');
       const url=new URL(req.url,'http://localhost');
       if(req.method==='GET'&&url.pathname==='/health')return send(res,200,{mode:'simulation_only'});
       const p=url.pathname,m=req.method;
@@ -95,6 +103,7 @@ export function makeServer({store,token,tokens,webhookKey,reportKey,adjustmentKe
       const role=operator?.role??(individual?(['admin','auditor'].includes(baseRole)?null:baseRole):(sessions?.valid(header)?'admin':baseRole==='admin'&&sessions?null:baseRole));
       if(!role)return send(res,401,{error:'Não autorizado'});
       const actor=operator?.id??(role==='admin'||role==='auditor'?'legacy-'+role:'service-'+role);
+      const inaccessible=()=>strict?send(res,404,{error:'Operação não encontrada'}):denied(res);
       return await withActor(actor,async()=>{
       if(individual&&baseRole&&['admin','auditor'].includes(baseRole)&&!operator)return send(res,401,{error:'Não autorizado'});
       if(m==='GET'&&p==='/v1/admin/whoami'){
@@ -112,7 +121,7 @@ export function makeServer({store,token,tokens,webhookKey,reportKey,adjustmentKe
       }
       if(m==='GET'&&p.startsWith('/v1/receivables/')&&p.split('/').length===4&&p.split('/').at(-1)){
         const id=p.split('/').at(-1),op=await store.get(id);
-        return mayKind(role,op.kind)?send(res,200,await store.getReceivables(id)):denied(res);
+        return mayKind(role,op.kind)?send(res,200,await store.getReceivables(id)):inaccessible();
       }
       if(m==='GET'&&p.startsWith('/v1/reconciliation/')&&p.split('/').length===4&&p.split('/').at(-1)){
         if(!['admin','auditor'].includes(role))return denied(res);
@@ -184,17 +193,18 @@ export function makeServer({store,token,tokens,webhookKey,reportKey,adjustmentKe
       if(m==='POST'&&p==='/v1/simulation/drain')return role==='admin'?send(res,200,{job:await store.drain()}):denied(res);
       if(m==='GET'&&p==='/v1/overview')return ['admin','auditor'].includes(role)?send(res,200,{items:await store.overview(url.searchParams.get('after')??'')}):denied(res);
       if(m==='GET'&&p.startsWith('/v1/financial/')&&p.split('/').length===4&&p.split('/').at(-1)){
-        const id=p.split('/').at(-1),op=await store.get(id);return mayKind(role,op.kind)?send(res,200,await store.getFinancial(id)):denied(res);
+        const id=p.split('/').at(-1),op=await store.get(id);return mayKind(role,op.kind)?send(res,200,await store.getFinancial(id)):inaccessible();
       }
       if(m==='POST'&&p==='/v1/split/preview'){const input=operationInput(await body(req),false);return mayWrite(role)&&mayKind(role,input.kind)?send(res,200,calculateSplit(input)):denied(res);}
-      if(m==='POST'&&p==='/v1/recipients'){if(role!=='admin')return denied(res);const input=await body(req);exact(input,['id','role']);return send(res,200,await store.register(input));}
+      if(m==='POST'&&p==='/v1/recipients'){if(role!=='admin')return denied(res);const input=await body(req);exact(input,['id','role']);if(strict&&(typeof input.id!=='string'||!input.id.startsWith('hml-')))throw new InputError('Recebedor fictício obrigatório');return send(res,200,await store.register(input));}
       if(m==='PATCH'&&/^\/v1\/recipients\/[^/]+$/.test(p)){if(role!=='admin')return denied(res);const input=await body(req);exact(input,['active']);return send(res,200,await store.setActive(p.split('/').at(-1),input.active));}
       if(m==='POST'&&p==='/v1/operations'){
         const input=operationInput(await body(req));if(!mayWrite(role)||!mayKind(role,input.kind))return denied(res);
+        if(strict&&(!Array.isArray(input.recipients)||!input.recipients.every(r=>typeof r?.id==='string'&&r.id.startsWith('hml-'))))throw new InputError('Recebedores fictícios obrigatórios');
         const result=await store.create(input,req.headers['idempotency-key']);
         return send(res,result.replayed?200:201,result);
       }
-      if(m==='GET'&&/^\/v1\/operations\/[^/]+$/.test(p)){const op=await store.get(p.split('/').at(-1));return mayKind(role,op.kind)?send(res,200,op):denied(res);}
+      if(m==='GET'&&/^\/v1\/operations\/[^/]+$/.test(p)){const op=await store.get(p.split('/').at(-1));return mayKind(role,op.kind)?send(res,200,op):inaccessible();}
       if(m==='GET'&&p==='/v1/audit')return ['admin','auditor'].includes(role)?send(res,200,{items:await store.listAudit(Number(url.searchParams.get('after')??0))}):denied(res);
       return send(res,404,{error:'Rota não encontrada'});
       });
@@ -209,18 +219,19 @@ export function makeServer({store,token,tokens,webhookKey,reportKey,adjustmentKe
   return server;
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
-  const token=process.env.APOIS_PAY_API_TOKEN;
-  const operators=process.env.APOIS_PAY_HML_OPERATORS_JSON?JSON.parse(process.env.APOIS_PAY_HML_OPERATORS_JSON):undefined;
-  if(operators===undefined&&(!token||token.length<32))throw new Error('Token obrigatório');
-  const storage=process.env.APOIS_PAY_STORAGE||'sqlite';
-  if(!['sqlite','postgres'].includes(storage))throw new Error('Armazenamento inválido');
-  const requireFinancialProfile=process.env.APOIS_PAY_REQUIRE_FINANCIAL_PROFILE==='true';
-  const store=storage==='postgres'?await openPostgresStore({password:process.env.APOIS_PAY_HML_APP_PASSWORD,port:Number(process.env.APOIS_PAY_HML_DB_PORT||55432),requireFinancialProfile}):openStore(process.env.APOIS_PAY_DB||'./apois-pay.sqlite',{requireFinancialProfile});
-  const port=Number(process.env.PORT||3215);
-  if(!Number.isInteger(port)||port<1||port>65535)throw new Error('Porta inválida');
-  const tokens=Object.fromEntries(Object.entries({admin:token,rides:process.env.APOIS_PAY_RIDES_TOKEN,deliveries:process.env.APOIS_PAY_DELIVERIES_TOKEN,billing:process.env.APOIS_PAY_BILLING_TOKEN,auditor:process.env.APOIS_PAY_AUDITOR_TOKEN}).filter(([,v])=>v));
-  const worker=process.env.APOIS_PAY_SIMULATOR_WORKER==='true'?createSimulatorWorker({store,onFailure:()=>console.error('Falha no simulador; nova tentativa programada')}):undefined;
-  const server=makeServer({store,tokens,operators,worker,webhookKey:process.env.APOIS_PAY_SIMULATOR_WEBHOOK_KEY,reportKey:process.env.APOIS_PAY_SIMULATOR_REPORT_KEY,adjustmentKey:process.env.APOIS_PAY_SIMULATOR_ADJUSTMENT_KEY,adminTotpSecret:process.env.APOIS_PAY_ADMIN_TOTP_HEX});
-  server.listen(port,'127.0.0.1',()=>{worker?.start();console.log('APOIS PAY local, somente simulação, porta '+port);});
-  for(const signal of ['SIGINT','SIGTERM'])process.once(signal,()=>server.close(async()=>{await worker?.stop();await store.close();process.exit(0);}));
+  const config=hmlConfig();
+  const {storage,port,dbPort,requireFinancialProfile,tokens,operators,strict}=config;
+  const store=storage==='postgres'?await openPostgresStore({password:process.env.APOIS_PAY_HML_APP_PASSWORD,port:dbPort,requireFinancialProfile}):openStore(process.env.APOIS_PAY_DB||'./apois-pay.sqlite',{requireFinancialProfile});
+  let server,worker;
+  try{
+    worker=config.workerEnabled?createSimulatorWorker({store,onFailure:()=>console.error('Falha no simulador; nova tentativa programada')}):undefined;
+    server=makeServer({store,tokens,operators,worker,strict,webhookKey:process.env.APOIS_PAY_SIMULATOR_WEBHOOK_KEY,reportKey:process.env.APOIS_PAY_SIMULATOR_REPORT_KEY,adjustmentKey:process.env.APOIS_PAY_SIMULATOR_ADJUSTMENT_KEY,adminTotpSecret:process.env.APOIS_PAY_ADMIN_TOTP_HEX});
+  }catch(e){await store.close();throw e;}
+  server.listen(port,'127.0.0.1',()=>{worker?.start();console.log('APOIS PAY local, somente simulação, '+config.mode+', porta '+port);});
+  let shuttingDown=false;
+  for(const signal of ['SIGINT','SIGTERM'])process.once(signal,async()=>{
+    if(shuttingDown)return;shuttingDown=true;
+    const closed=new Promise(resolve=>server.close(resolve));
+    await worker?.stop();await closed;await store.close();
+  });
 }

@@ -18,3 +18,17 @@ CI verifica backup/restore sintético, não política de retenção, criptografi
 
 ## Auditoria de prontidão 0.9
 A aprovação de CI demonstra comportamento em laboratório, não homologação PSP. Antes de qualquer 1.0 operacional, evidenciar matriz de ameaças, segregação e revisão independente, configuração estrita por padrão, identidade de operador real, recuperação medida e teste de carga. O modo individual local não é serviço corporativo de autenticação distribuído. Não publicar banco, API ou painel na internet.
+
+## Matriz de riscos — RC1
+| Risco | Controle testado em HML | Lacuna antes de produção |
+|---|---|---|
+| Acesso administrativo indevido | Individual + TOTP, replay persistente, sessão local | IdP corporativo, phishing-resistant MFA, revogação distribuída |
+| Acesso cruzado | RBAC, 404 uniforme strict | Identidade de serviço e autorização real no backend dos apps |
+| Duplicação | Idempotência, transação e fila local | Idempotência e timeout ambíguo do PSP |
+| Divergência financeira | Split inteiro, extrato simulado, revisão | Extrato bancário independente, regras comerciais e contábeis |
+| Falha do processo | Reabertura dos bancos, backup/restore CI | RTO/RPO medidos, recuperação de desastre, backup criptografado |
+| Exposição de rede | Loopback e Host restrito | TLS, firewall, rede segregada, gestão de segredos |
+| Sobrecarga | Carga bounded 400 requisições | Teste de capacidade com SLO, monitoramento e alertas |
+| Operação externa indevida | Simulador, sandbox GET desabilitado | Contrato PSP, KYC, homologação formal e análise jurídica |
+
+Decisão: RC1 exclusivamente local; operação real NÃO LIBERADA.

@@ -52,3 +52,6 @@ Sem custódia, sem comissão por corrida ou entrega, mensalidades separadas, sem
 
 ## 0.9
 - Operadores individuais HML, TOTP com replay persistente, auditoria por ator, gestão fictícia no painel e plano de continuidade. Ver HML-0.9.md e CONTINUITY-HML.md.
+
+## 1.0 RC de laboratório
+Configuração estrita CLI, carga sintética, recuperação após reinício e revisão de segurança. Não confundir RC com operação real; bloqueios externos mantidos.
