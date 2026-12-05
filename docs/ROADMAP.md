@@ -32,3 +32,5 @@ Sem custódia, sem comissão por corrida ou entrega, mensalidades separadas, sem
 - Ajustes simulados de estorno/chargeback com limite cumulativo, trilha append-only, assinatura separada e revisão manual; histórico no painel.
 - Validação rígida de evidências, persistência normalizada e testes de concorrência/restore. Sem execução externa.
 - Integração efetiva dos backends, PSP sandbox, MFA distribuído e plano operacional de continuidade permanecem sujeitos às evidências e limites de HML.
+
+- Laboratórios backend adicionados em branches isoladas de Corridas/Entregas e teste cruzado local de API PAY. Rotas ativas e banco real não integrados.
