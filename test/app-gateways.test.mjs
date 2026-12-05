@@ -12,19 +12,19 @@ const secret=()=>randomBytes(32).toString('hex');
 async function exercise(store){
  let db,server,ride,delivery;
  try{
-  db=createAppDatabases();
+  db=createAppDatabases({namespace:'gw'});
   const tokens={rides:secret(),deliveries:secret()},operators=[{id:'hml-op-gateway',role:'admin',token:secret(),totpHex:randomBytes(20).toString('hex')}];
   const users={passenger:secret(),customer:secret(),other:secret()};
-  for(const [id,role] of [['hml-db-driver','driver'],['hml-db-merchant','merchant'],['hml-db-courier','courier']]){
+  for(const [id,role] of [['hml-gw-driver','driver'],['hml-gw-merchant','merchant'],['hml-gw-courier','courier']]){
    await store.register({id,role});await store.registerRecipientFinance({recipientId:id,version:1,status:'pending',reason:'initial_review'});
   }
   const before=await store.monitoring();
   server=makeServer({store,tokens,operators,strict:true});server.listen(0,'127.0.0.1');await once(server,'listening');
   const payPort=server.address().port,mode='simulation_only';
-  ride=await rideGateway({mode,payToken:tokens.rides,payPort,loadRide:db.loadRide,actors:[{id:'hml-db-passenger',token:users.passenger},{id:'hml-other',token:users.other}]});
-  delivery=await deliveryGateway({mode,payToken:tokens.deliveries,payPort,loadOrder:db.loadOrder,actors:[{id:'hml-db-customer',token:users.customer}]});
+  ride=await rideGateway({mode,payToken:tokens.rides,payPort,loadRide:db.loadRide,actors:[{id:'hml-gw-passenger',token:users.passenger},{id:'hml-other',token:users.other}]});
+  delivery=await deliveryGateway({mode,payToken:tokens.deliveries,payPort,loadOrder:db.loadOrder,actors:[{id:'hml-gw-customer',token:users.customer}]});
   const request=(g,id,token,method='GET',extra={})=>fetch('http://127.0.0.1:'+g.port+'/hml/pay/'+id,{method,headers:{Authorization:'Bearer '+token,...extra.headers},...(extra.body?{body:extra.body}:{})});
-  const rr='hml-db-ride',dr='hml-db-order';
+  const rr='hml-gw-ride',dr='hml-gw-order';
   assert.equal((await request(ride,rr,tokens.rides)).status,401);
   assert.equal((await request(ride,rr,users.customer)).status,401);
   assert.equal((await request(ride,rr,users.other)).status,404);
@@ -33,10 +33,10 @@ async function exercise(store){
   assert.equal((await request(ride,rr+'?amount=1',users.passenger,'POST')).status,404);
   assert.equal((await request(ride,rr,users.passenger,'POST',{headers:{Origin:'https://example.invalid'}})).status,400);
   assert.equal((await request(ride,'real-id',users.passenger)).status,404);
-  assert.equal((await request(ride,'hml-db-cash',users.passenger,'POST')).status,404);
+  assert.equal((await request(ride,'hml-gw-cash',users.passenger,'POST')).status,404);
   assert.equal((await request(ride,rr,users.passenger,'POST')).status,409);
   assert.equal((await request(delivery,dr,users.customer,'POST')).status,409);
-  for(const id of ['hml-db-driver','hml-db-merchant','hml-db-courier'])await store.registerRecipientFinance({recipientId:id,version:2,status:'approved',reason:'fixture_verified'});
+  for(const id of ['hml-gw-driver','hml-gw-merchant','hml-gw-courier'])await store.registerRecipientFinance({recipientId:id,version:2,status:'approved',reason:'fixture_verified'});
   assert.equal((await request(ride,rr,users.passenger)).status,404);
   assert.equal((await request(delivery,dr,users.customer)).status,404);
   assert.equal((await store.monitoring()).queue.pending,before.queue.pending);
@@ -53,7 +53,7 @@ async function exercise(store){
   assert.equal(rj.operationId,ar.operation.id);assert.equal(dj.operationId,br.operation.id);assert.equal(rj.custody,false);assert.equal(dj.custody,false);
   assert.equal((await request(ride,dr,users.passenger)).status,404);
   const cross=await fetch('http://127.0.0.1:'+payPort+'/v1/receivables/'+br.operation.id,{headers:{Authorization:'Bearer '+tokens.rides}});assert.equal(cross.status,404);
-  await store.registerRecipientFinance({recipientId:'hml-db-courier',version:3,status:'suspended',reason:'risk_review'});
+  await store.registerRecipientFinance({recipientId:'hml-gw-courier',version:3,status:'suspended',reason:'risk_review'});
   assert.equal((await (await request(delivery,dr,users.customer,'POST')).json()).replayed,true);
   const after=await store.monitoring();
   assert.equal(after.byKind.ride.count-before.byKind.ride.count,1);assert.equal(after.byKind.delivery.count-before.byKind.delivery.count,1);
