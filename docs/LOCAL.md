@@ -1,6 +1,6 @@
 # Executar somente localmente
 
-Requer Node 22.13+ ou Node 24. Não há dependências NPM de terceiros. SQLite usa o módulo nativo node:sqlite; em Node 22 pode emitir aviso experimental.
+Requer Node 22.13+ ou Node 24. Instale as dependências travadas com npm ci --ignore-scripts. SQLite usa o módulo nativo node:sqlite; em Node 22 pode emitir aviso experimental.
 
 ```bash
 npm test
@@ -12,4 +12,4 @@ Em PowerShell: `$env:APOIS_PAY_API_TOKEN = node -e "console.log(require('node:cr
 
 A API escuta somente 127.0.0.1:3215 por padrão. Use dados fictícios. O arquivo SQLite local não deve ser enviado ao GitHub.
 
-Não há deploy, PSP integrado, dinheiro real, painel administrativo nem API pública nesta versão. Consulte ARCHITECTURE.md para o contrato e as lacunas.
+Não há deploy, PSP integrado, dinheiro real nem API pública. O painel local somente leitura está em /admin. Para PostgreSQL descartável, veja HML-0.3.md. Consulte ARCHITECTURE.md para o contrato e as lacunas.

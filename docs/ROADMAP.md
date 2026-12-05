@@ -19,6 +19,6 @@
 Sem custódia, sem comissão por corrida ou entrega, mensalidades separadas, sem dados sensíveis de cartão, sem segredos no código, sem novas despesas ou alteração de produção sem autorização. Tarifas reais dependem de contrato.
 
 ## 0.3 — revisão de homologação
-- Núcleo SQLite com RBAC por modalidade, outbox atômico, adaptador simulado, eventos HMAC e estados financeiros separados do cálculo.
-- Painel somente leitura local e schema PostgreSQL descartável com CI próprio; verificar execução do HEAD. A API ainda usa SQLite.
-- Pesquisa oficial de PSP em PSP-RESEARCH.md. Próximos bloqueios: repositório PostgreSQL transacional, concorrência e restore, identidade administrativa/MFA, sandbox real com credenciais segregadas e integração dos backends em HML.
+- Núcleo SQLite e opção PostgreSQL local com RBAC por modalidade, outbox atômico, adaptador simulado, eventos HMAC e estados financeiros separados do cálculo.
+- Painel somente leitura local e schema PostgreSQL descartável com CI próprio; verificar execução do HEAD. API oferece opção PostgreSQL local, sem migração de dados.
+- Pesquisa oficial de PSP em PSP-RESEARCH.md. Próximos bloqueios: backup e restore, ampliação de testes concorrentes, identidade administrativa/MFA, sandbox real com credenciais segregadas e integração dos backends em HML.

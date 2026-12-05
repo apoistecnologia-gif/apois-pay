@@ -7,7 +7,7 @@ import {makeServer} from '../src/server.mjs';
 import {once} from 'node:events';
 const enabled=process.env.APOIS_PAY_PG_TEST==='1';
 test('PostgreSQL real: API, concorrência, idempotência, outbox e evidência', {skip:!enabled},async t=>{
-  const config={password:process.env.APOIS_PAY_HML_DB_PASSWORD};
+  const config={password:process.env.APOIS_PAY_HML_APP_PASSWORD};
   let s=await openPostgresStore(config);
   const input={reference:'pg-fake-ride',kind:'ride',totalCents:1500,feeCents:15,feePayerId:'pg-fake-driver',recipients:[{id:'pg-fake-driver',role:'driver',grossCents:1500}]};
   try{
@@ -35,4 +35,18 @@ test('PostgreSQL real: API, concorrência, idempotência, outbox e evidência', 
     }finally{await new Promise(resolve=>server.close(resolve));}
     assert.ok((await s.listAudit()).some(x=>x.action==='simulation.settled'));
   }finally{if(s)await s.close();}
+});
+
+test('PostgreSQL real: perfil runtime não é dono nem pode alterar auditoria', {skip:!enabled},async()=>{
+  const {Pool}=await import('pg');
+  const pool=new Pool({host:'127.0.0.1',port:55432,database:'apois_pay_hml',user:'apois_pay_app',password:process.env.APOIS_PAY_HML_APP_PASSWORD});
+  const c=await pool.connect();
+  try{
+    const info=(await c.query('SELECT rolsuper,rolcreaterole,rolcreatedb FROM pg_roles WHERE rolname=current_user')).rows[0];
+    assert.deepEqual(info,{rolsuper:false,rolcreaterole:false,rolcreatedb:false});
+    await c.query('SET ROLE apois_pay_runtime');
+    assert.equal((await c.query("SELECT has_table_privilege(current_user,'apois_pay_hml.audit','DELETE') AS allowed")).rows[0].allowed,false);
+    assert.equal((await c.query("SELECT has_schema_privilege(current_user,'apois_pay_hml','CREATE') AS allowed")).rows[0].allowed,false);
+    await assert.rejects(c.query('DELETE FROM apois_pay_hml.audit'),e=>e.code==='42501');
+  }finally{c.release();await pool.end();}
 });

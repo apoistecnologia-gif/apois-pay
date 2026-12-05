@@ -75,7 +75,7 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
   if(!token||token.length<32)throw new Error('Token obrigatório');
   const storage=process.env.APOIS_PAY_STORAGE||'sqlite';
   if(!['sqlite','postgres'].includes(storage))throw new Error('Armazenamento inválido');
-  const store=storage==='postgres'?await openPostgresStore({password:process.env.APOIS_PAY_HML_DB_PASSWORD,port:Number(process.env.APOIS_PAY_HML_DB_PORT||55432)}):openStore(process.env.APOIS_PAY_DB||'./apois-pay.sqlite');
+  const store=storage==='postgres'?await openPostgresStore({password:process.env.APOIS_PAY_HML_APP_PASSWORD,port:Number(process.env.APOIS_PAY_HML_DB_PORT||55432)}):openStore(process.env.APOIS_PAY_DB||'./apois-pay.sqlite');
   const port=Number(process.env.PORT||3215);
   if(!Number.isInteger(port)||port<1||port>65535)throw new Error('Porta inválida');
   const tokens=Object.fromEntries(Object.entries({admin:token,rides:process.env.APOIS_PAY_RIDES_TOKEN,deliveries:process.env.APOIS_PAY_DELIVERIES_TOKEN,billing:process.env.APOIS_PAY_BILLING_TOKEN,auditor:process.env.APOIS_PAY_AUDITOR_TOKEN}).filter(([,v])=>v));

@@ -16,7 +16,7 @@ export async function openPostgresStore({password,port=55432}={}){
   if(typeof password!=='string'||password.length<16)throw new Error('Senha exclusiva de HML obrigatória');
   if(!Number.isInteger(port)||port<1||port>65535)throw new Error('Porta inválida');
   const {Pool}=await import('pg');
-  const pool=new Pool({host:'127.0.0.1',port,database:'apois_pay_hml',user:'apois_hml',password,ssl:false,max:5,connectionTimeoutMillis:5000,idleTimeoutMillis:10000});
+  const pool=new Pool({host:'127.0.0.1',port,database:'apois_pay_hml',user:'apois_pay_app',password,ssl:false,max:5,connectionTimeoutMillis:5000,idleTimeoutMillis:10000});
   pool.on('error',()=>console.error('Falha de conexão PostgreSQL HML'));
   const tx=async fn=>{
     const c=await pool.connect();let broken=false;

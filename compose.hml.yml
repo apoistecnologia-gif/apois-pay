@@ -4,6 +4,7 @@ services:
     environment:
       POSTGRES_DB: apois_pay_hml
       POSTGRES_USER: apois_hml
+      APOIS_PAY_HML_APP_PASSWORD: ${APOIS_PAY_HML_APP_PASSWORD:?Defina senha distinta para a API HML}
       POSTGRES_PASSWORD: ${APOIS_PAY_HML_DB_PASSWORD:?Defina senha exclusiva de homologacao}
     ports:
       - "127.0.0.1:55432:5432"
@@ -11,3 +12,4 @@ services:
       - /var/lib/postgresql/data
     volumes:
       - ./db/postgres/001_hml.sql:/docker-entrypoint-initdb.d/001_hml.sql:ro
+      - ./db/postgres/002_runtime.sql:/docker-entrypoint-initdb.d/002_runtime.sql:ro

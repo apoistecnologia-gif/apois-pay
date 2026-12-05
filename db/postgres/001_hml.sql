@@ -81,11 +81,10 @@ CREATE CONSTRAINT TRIGGER check_allocation_split AFTER INSERT OR UPDATE OR DELET
 CREATE FUNCTION immutable_recipient_role() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN IF NEW.role<>OLD.role THEN RAISE EXCEPTION 'Papel do recebedor imutável'; END IF; RETURN NEW; END $$;
 CREATE TRIGGER recipient_role BEFORE UPDATE OF role ON recipients FOR EACH ROW EXECUTE FUNCTION immutable_recipient_role();
--- Runtime no-login role; connection owner is used only in disposable HML.
+-- Runtime no-login role; login is created separately with a distinct HML password.
 DO $$ BEGIN
   IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname='apois_pay_runtime') THEN CREATE ROLE apois_pay_runtime NOLOGIN; END IF;
 END $$;
-GRANT apois_pay_runtime TO apois_hml;
 GRANT USAGE ON SCHEMA apois_pay_hml TO apois_pay_runtime;
 GRANT SELECT,INSERT ON recipients,operations,allocations,outbox,evidence,audit TO apois_pay_runtime;
 GRANT UPDATE(active) ON recipients TO apois_pay_runtime;
