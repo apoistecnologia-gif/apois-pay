@@ -20,3 +20,8 @@ main{max-width:none;min-width:0;width:100%;margin:0;padding:28px clamp(14px,3vw,
 @media(max-width:900px){.shell{grid-template-columns:minmax(0,1fr)}.sidebar{position:static;min-height:0;max-height:none;padding:12px;display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}.sidebar h2,.sidebar p{grid-column:1/-1;margin:8px 12px}.sidebar a{padding:9px 12px}header{padding:14px}.nav-toggle{padding:8px 10px}main{padding:18px 12px}.login .controls input{max-width:none}}
 @media(max-width:600px){.chart-row{gap:6px;grid-template-columns:72px minmax(40px,1fr) auto}.field-grid{grid-template-columns:1fr}.top{gap:8px}.login,.panel{padding:14px}.sidebar a{font-size:13px}}
 @media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important}}
+
+#c6CatalogRows td:nth-child(3),#c6CatalogRows td:nth-child(5){white-space:normal;min-width:180px;max-width:340px;overflow-wrap:anywhere}
+#c6CatalogRows td:nth-child(5){font-size:12px}
+#c6BatchStatus,#c6HistoryScope,#auditStatus{overflow-wrap:anywhere}
+#providerCards p{overflow-wrap:anywhere}
