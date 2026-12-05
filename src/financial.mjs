@@ -5,7 +5,7 @@ import {reconcile} from './reconciliation.mjs';
 import {exact} from './security.mjs';
 export const transitions=Object.freeze({queued:Object.freeze(['pending']),pending:Object.freeze(['settled','failed','manual_review']),settled:Object.freeze(['manual_review']),failed:Object.freeze(['manual_review']),manual_review:Object.freeze([])});
 export function transition(from,to){
-  if(from===to)return from;
+  if(from===to&&Object.hasOwn(transitions,from))return from;
   if(!Object.hasOwn(transitions,from)||!transitions[from].includes(to))fail('Transição financeira inválida');
   return to;
 }

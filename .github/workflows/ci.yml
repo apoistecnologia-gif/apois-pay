@@ -10,12 +10,40 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     strategy:
+      fail-fast: false
       matrix:
         node: [22, 24]
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: ${{ matrix.node }}
       - run: npm run check
       - run: npm test
+  postgres-hml:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: apois_pay_hml
+          POSTGRES_USER: apois_hml
+          POSTGRES_PASSWORD: ci-only-disposable-not-a-secret
+        options: >-
+          --health-cmd "pg_isready -U apois_hml -d apois_pay_hml"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate migration and smoke tests in disposable PostgreSQL
+        env:
+          CONTAINER_ID: ${{ job.services.postgres.id }}
+        run: |
+          docker exec -i "$CONTAINER_ID" psql -U apois_hml -d apois_pay_hml -v ON_ERROR_STOP=1 < db/postgres/001_hml.sql
+          docker exec -i "$CONTAINER_ID" psql -U apois_hml -d apois_pay_hml -v ON_ERROR_STOP=1 < db/postgres/smoke.sql

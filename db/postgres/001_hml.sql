@@ -51,4 +51,34 @@ BEGIN
   RETURN NEW;
 END $$;
 CREATE TRIGGER operation_state BEFORE UPDATE OF state ON operations FOR EACH ROW EXECUTE FUNCTION guard_state();
+-- Constraint deferred: validate final allocation set at transaction commit.
+CREATE FUNCTION validate_allocations(op_id uuid) RETURNS void LANGUAGE plpgsql AS $
+DECLARE op operations%ROWTYPE; gross numeric; fee numeric; n integer; drivers integer; merchants integer; couriers integer; platforms integer;
+BEGIN
+  SELECT * INTO op FROM operations WHERE id=op_id;
+  IF NOT FOUND THEN RETURN; END IF;
+  SELECT COALESCE(sum(a.gross_cents),0),COALESCE(sum(a.fee_cents),0),count(*),
+    count(*) FILTER(WHERE r.role='driver'), count(*) FILTER(WHERE r.role='merchant'),
+    count(*) FILTER(WHERE r.role='courier'), count(*) FILTER(WHERE r.role='platform')
+  INTO gross,fee,n,drivers,merchants,couriers,platforms
+  FROM allocations a JOIN recipients r ON r.id=a.recipient_id WHERE a.operation_id=op_id;
+  IF gross<>op.gross_cents OR fee<>op.fee_cents OR NOT (
+    (op.kind='ride' AND n=1 AND drivers=1) OR
+    (op.kind='delivery' AND n=2 AND merchants=1 AND couriers=1) OR
+    (op.kind='subscription' AND n=1 AND platforms=1)
+  ) THEN RAISE EXCEPTION 'Alocação financeira inconsistente'; END IF;
+END $;
+CREATE FUNCTION check_operation_allocations() RETURNS trigger LANGUAGE plpgsql AS $
+BEGIN PERFORM validate_allocations(NEW.id); RETURN NULL; END $;
+CREATE FUNCTION check_allocation_change() RETURNS trigger LANGUAGE plpgsql AS $
+BEGIN
+  IF TG_OP<>'INSERT' THEN PERFORM validate_allocations(OLD.operation_id); END IF;
+  IF TG_OP<>'DELETE' THEN PERFORM validate_allocations(NEW.operation_id); END IF;
+  RETURN NULL;
+END $;
+CREATE CONSTRAINT TRIGGER check_operation_split AFTER INSERT OR UPDATE ON operations DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION check_operation_allocations();
+CREATE CONSTRAINT TRIGGER check_allocation_split AFTER INSERT OR UPDATE OR DELETE ON allocations DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION check_allocation_change();
+CREATE FUNCTION immutable_recipient_role() RETURNS trigger LANGUAGE plpgsql AS $
+BEGIN IF NEW.role<>OLD.role THEN RAISE EXCEPTION 'Papel do recebedor imutável'; END IF; RETURN NEW; END $;
+CREATE TRIGGER recipient_role BEFORE UPDATE OF role ON recipients FOR EACH ROW EXECUTE FUNCTION immutable_recipient_role();
 COMMIT;

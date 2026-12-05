@@ -31,7 +31,7 @@ export function makeServer({store,token,tokens,webhookKey}){
       if(req.method==='GET'&&url.pathname==='/health')return send(res,200,{mode:'simulation_only'});
       const p=url.pathname,m=req.method;
       if(m==='GET'&&p==='/admin'){
-        res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Content-Security-Policy':\"default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'\"});return res.end(readFileSync(new URL('../public/admin.html',import.meta.url)));
+        res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"});return res.end(readFileSync(new URL('../public/admin.html',import.meta.url)));
       }
       if(m==='GET'&&['/admin.mjs','/admin.css'].includes(p)){
         res.writeHead(200,{'Content-Type':p.endsWith('.css')?'text/css; charset=utf-8':'text/javascript; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});return res.end(readFileSync(new URL('../public'+p,import.meta.url)));
