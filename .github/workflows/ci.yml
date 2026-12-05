@@ -20,6 +20,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: ${{ matrix.node }}
+      - run: npm install --ignore-scripts --no-audit --no-fund
       - run: npm run check
       - run: npm test
   postgres-hml:
@@ -32,6 +33,8 @@ jobs:
           POSTGRES_DB: apois_pay_hml
           POSTGRES_USER: apois_hml
           POSTGRES_PASSWORD: ci-only-disposable-not-a-secret
+        ports:
+          - 55432:5432
         options: >-
           --health-cmd "pg_isready -U apois_hml -d apois_pay_hml"
           --health-interval 5s
@@ -47,3 +50,14 @@ jobs:
         run: |
           docker exec -i "$CONTAINER_ID" psql -U apois_hml -d apois_pay_hml -v ON_ERROR_STOP=1 < db/postgres/001_hml.sql
           docker exec -i "$CONTAINER_ID" psql -U apois_hml -d apois_pay_hml -v ON_ERROR_STOP=1 < db/postgres/smoke.sql
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm install --ignore-scripts --no-audit --no-fund
+      - name: Package lock evidence
+        run: cat package-lock.json
+      - name: PostgreSQL integration tests
+        env:
+          APOIS_PAY_PG_TEST: '1'
+          APOIS_PAY_HML_DB_PASSWORD: ci-only-disposable-not-a-secret
+        run: node --test test/postgres.test.mjs

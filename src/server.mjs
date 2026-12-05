@@ -4,6 +4,7 @@ import {readFileSync} from 'node:fs';
 import {pathToFileURL} from 'node:url';
 import {InputError,calculateSplit} from './split.mjs';
 import {openStore,Conflict,Missing} from './store.mjs';
+import {openPostgresStore} from './postgres-store.mjs';
 const MAX=16384;
 function send(res,status,data){
   res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});
@@ -40,24 +41,24 @@ export function makeServer({store,token,tokens,webhookKey}){
         if(!webhookKey)return send(res,404,{error:'Webhook desabilitado'});
         const raw=await rawBody(req);
         if(!verifySignature({key:webhookKey,timestamp:req.headers['x-apois-timestamp'],sig:req.headers['x-apois-signature'],raw}))return send(res,401,{error:'Assinatura inválida'});
-        return send(res,200,store.ingest(parse(raw)));
+        return send(res,200,await store.ingest(parse(raw)));
       }
       const role=auth(req.headers.authorization);if(!role)return send(res,401,{error:'Não autorizado'});
-      if(m==='POST'&&p==='/v1/simulation/drain')return role==='admin'?send(res,200,{job:store.drain()}):denied(res);
-      if(m==='GET'&&p==='/v1/overview')return ['admin','auditor'].includes(role)?send(res,200,{items:store.overview(url.searchParams.get('after')??'')}):denied(res);
+      if(m==='POST'&&p==='/v1/simulation/drain')return role==='admin'?send(res,200,{job:await store.drain()}):denied(res);
+      if(m==='GET'&&p==='/v1/overview')return ['admin','auditor'].includes(role)?send(res,200,{items:await store.overview(url.searchParams.get('after')??'')}):denied(res);
       if(m==='GET'&&p.startsWith('/v1/financial/')&&p.split('/').length===4&&p.split('/').at(-1)){
-        const id=p.split('/').at(-1),op=store.get(id);return mayKind(role,op.kind)?send(res,200,store.getFinancial(id)):denied(res);
+        const id=p.split('/').at(-1),op=await store.get(id);return mayKind(role,op.kind)?send(res,200,await store.getFinancial(id)):denied(res);
       }
       if(m==='POST'&&p==='/v1/split/preview'){const input=operationInput(await body(req),false);return mayWrite(role)&&mayKind(role,input.kind)?send(res,200,calculateSplit(input)):denied(res);}
-      if(m==='POST'&&p==='/v1/recipients'){if(role!=='admin')return denied(res);const input=await body(req);exact(input,['id','role']);return send(res,200,store.register(input));}
-      if(m==='PATCH'&&/^\/v1\/recipients\/[^/]+$/.test(p)){if(role!=='admin')return denied(res);const input=await body(req);exact(input,['active']);return send(res,200,store.setActive(p.split('/').at(-1),input.active));}
+      if(m==='POST'&&p==='/v1/recipients'){if(role!=='admin')return denied(res);const input=await body(req);exact(input,['id','role']);return send(res,200,await store.register(input));}
+      if(m==='PATCH'&&/^\/v1\/recipients\/[^/]+$/.test(p)){if(role!=='admin')return denied(res);const input=await body(req);exact(input,['active']);return send(res,200,await store.setActive(p.split('/').at(-1),input.active));}
       if(m==='POST'&&p==='/v1/operations'){
         const input=operationInput(await body(req));if(!mayWrite(role)||!mayKind(role,input.kind))return denied(res);
-        const result=store.create(input,req.headers['idempotency-key']);
+        const result=await store.create(input,req.headers['idempotency-key']);
         return send(res,result.replayed?200:201,result);
       }
-      if(m==='GET'&&/^\/v1\/operations\/[^/]+$/.test(p)){const op=store.get(p.split('/').at(-1));return mayKind(role,op.kind)?send(res,200,op):denied(res);}
-      if(m==='GET'&&p==='/v1/audit')return ['admin','auditor'].includes(role)?send(res,200,{items:store.listAudit(Number(url.searchParams.get('after')??0))}):denied(res);
+      if(m==='GET'&&/^\/v1\/operations\/[^/]+$/.test(p)){const op=await store.get(p.split('/').at(-1));return mayKind(role,op.kind)?send(res,200,op):denied(res);}
+      if(m==='GET'&&p==='/v1/audit')return ['admin','auditor'].includes(role)?send(res,200,{items:await store.listAudit(Number(url.searchParams.get('after')??0))}):denied(res);
       return send(res,404,{error:'Rota não encontrada'});
     }catch(e){
       if(res.headersSent||res.destroyed)return;
@@ -72,11 +73,13 @@ export function makeServer({store,token,tokens,webhookKey}){
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
   const token=process.env.APOIS_PAY_API_TOKEN;
   if(!token||token.length<32)throw new Error('Token obrigatório');
-  const store=openStore(process.env.APOIS_PAY_DB||'./apois-pay.sqlite');
+  const storage=process.env.APOIS_PAY_STORAGE||'sqlite';
+  if(!['sqlite','postgres'].includes(storage))throw new Error('Armazenamento inválido');
+  const store=storage==='postgres'?await openPostgresStore({password:process.env.APOIS_PAY_HML_DB_PASSWORD,port:Number(process.env.APOIS_PAY_HML_DB_PORT||55432)}):openStore(process.env.APOIS_PAY_DB||'./apois-pay.sqlite');
   const port=Number(process.env.PORT||3215);
   if(!Number.isInteger(port)||port<1||port>65535)throw new Error('Porta inválida');
   const tokens=Object.fromEntries(Object.entries({admin:token,rides:process.env.APOIS_PAY_RIDES_TOKEN,deliveries:process.env.APOIS_PAY_DELIVERIES_TOKEN,billing:process.env.APOIS_PAY_BILLING_TOKEN,auditor:process.env.APOIS_PAY_AUDITOR_TOKEN}).filter(([,v])=>v));
   const server=makeServer({store,tokens,webhookKey:process.env.APOIS_PAY_SIMULATOR_WEBHOOK_KEY});
   server.listen(port,'127.0.0.1',()=>console.log('APOIS PAY local, somente simulação, porta '+port));
-  for(const signal of ['SIGINT','SIGTERM'])process.once(signal,()=>server.close(()=>{store.close();process.exit(0);}));
+  for(const signal of ['SIGINT','SIGTERM'])process.once(signal,()=>server.close(async()=>{await store.close();process.exit(0);}));
 }

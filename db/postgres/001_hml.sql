@@ -8,7 +8,7 @@ SET LOCAL search_path = apois_pay_hml, pg_catalog;
 CREATE TABLE recipients (
   id text PRIMARY KEY CHECK(id ~ '^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$$'),
   role text NOT NULL CHECK(role IN ('driver','merchant','courier','platform')),
-  active boolean NOT NULL DEFAULT true
+  active boolean NOT NULL DEFAULT true, created_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE TABLE operations (
   id uuid PRIMARY KEY, kind text NOT NULL CHECK(kind IN ('ride','delivery','subscription')),
@@ -17,7 +17,7 @@ CREATE TABLE operations (
   fee_cents bigint NOT NULL CHECK(fee_cents BETWEEN 0 AND gross_cents),
   currency text NOT NULL DEFAULT 'BRL' CHECK(currency='BRL'),
   state text NOT NULL DEFAULT 'queued' CHECK(state IN ('queued','pending','settled','failed','manual_review')),
-  provider_reference text UNIQUE, created_at timestamptz NOT NULL DEFAULT now()
+  provider_reference text UNIQUE, created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE TABLE allocations (
   operation_id uuid REFERENCES operations(id), recipient_id text REFERENCES recipients(id),
@@ -81,4 +81,15 @@ CREATE CONSTRAINT TRIGGER check_allocation_split AFTER INSERT OR UPDATE OR DELET
 CREATE FUNCTION immutable_recipient_role() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN IF NEW.role<>OLD.role THEN RAISE EXCEPTION 'Papel do recebedor imutável'; END IF; RETURN NEW; END $$;
 CREATE TRIGGER recipient_role BEFORE UPDATE OF role ON recipients FOR EACH ROW EXECUTE FUNCTION immutable_recipient_role();
+-- Runtime no-login role; connection owner is used only in disposable HML.
+DO $$ BEGIN
+  IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname='apois_pay_runtime') THEN CREATE ROLE apois_pay_runtime NOLOGIN; END IF;
+END $$;
+GRANT apois_pay_runtime TO apois_hml;
+GRANT USAGE ON SCHEMA apois_pay_hml TO apois_pay_runtime;
+GRANT SELECT,INSERT ON recipients,operations,allocations,outbox,evidence,audit TO apois_pay_runtime;
+GRANT UPDATE(active) ON recipients TO apois_pay_runtime;
+GRANT UPDATE(state,provider_reference,updated_at) ON operations TO apois_pay_runtime;
+GRANT UPDATE(attempts,completed_at) ON outbox TO apois_pay_runtime;
+GRANT USAGE,SELECT ON ALL SEQUENCES IN SCHEMA apois_pay_hml TO apois_pay_runtime;
 COMMIT;

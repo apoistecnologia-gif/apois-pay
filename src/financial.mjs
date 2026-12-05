@@ -75,13 +75,7 @@ export function installFinancial(db,{tx,audit,serialize,Conflict,Missing}){
         const op=serialize(row),s=state(op.id);
         if(!s||!s.provider_reference||s.provider_reference!==evidence.providerReference)throw new Conflict('Referência PSP não vinculada');
         const comparison=reconcile(op,evidence);
-        let next=s.state;
-        if(s.state!=='manual_review'){
-          if(comparison.result==='divergent'||evidence.status==='reversed')next='manual_review';
-          else if(s.state==='pending'&&comparison.result==='matched')next='settled';
-          else if(s.state==='pending'&&evidence.status==='failed')next='failed';
-          else if(s.state==='failed'&&evidence.status==='settled'||s.state==='settled'&&evidence.status==='failed')next='manual_review';
-        }
+        const next=resolveEvidenceState(s.state,evidence,comparison);
         if(next!==s.state)setState(op.id,next);
         const result={...getFinancial(op.id),comparison,replayed:false};
         db.prepare('INSERT INTO financial_events(event_id,operation_id,fingerprint,result,created_at) VALUES(?,?,?,?,?)').run(eventId,op.id,fingerprint,JSON.stringify(result),now());
@@ -94,4 +88,13 @@ export function installFinancial(db,{tx,audit,serialize,Conflict,Missing}){
       return db.prepare('SELECT o.id,o.reference,o.payload,s.state,s.updated_at FROM financial_states s JOIN operations o ON o.id=s.operation_id WHERE o.id>? ORDER BY o.id LIMIT 100').all(after).map(row=>({id:row.id,reference:row.reference,kind:JSON.parse(row.payload).kind,totalCents:JSON.parse(row.payload).totalCents,state:row.state,updatedAt:row.updated_at}));
     }
   };
+}
+
+export function resolveEvidenceState(state,evidence,comparison){
+  if(state==='manual_review')return state;
+  if(comparison.result==='divergent'||evidence.status==='reversed')return 'manual_review';
+  if(state==='pending'&&comparison.result==='matched')return 'settled';
+  if(state==='pending'&&evidence.status==='failed')return 'failed';
+  if((state==='failed'&&evidence.status==='settled')||(state==='settled'&&evidence.status==='failed'))return 'manual_review';
+  return state;
 }
