@@ -66,6 +66,7 @@ try{
   assert.ok(await evaluate("document.getElementById('monitorKinds').innerText.includes('12,34')"));
   assert.ok(await evaluate("document.getElementById('recipientRows').innerText.includes('Aprovado')&&document.getElementById('reviewRows').children.length===1&&document.getElementById('reviewActionHeading').hidden&&document.getElementById('recipientActionHeading').hidden&&!document.getElementById('exportConsolidated').disabled"));
   assert.ok(await evaluate("document.documentElement.scrollWidth<=innerWidth"));
+  assert.ok(await evaluate("document.getElementById('c6Modules').children.length===8&&document.getElementById('c6Controls').hidden&&document.getElementById('c6Metrics').innerText.includes('64')"));
   await capture('01-auditor-desktop',true);
   await evaluate("document.querySelector('#rows button').click();true");
   await until(()=>evaluate("document.getElementById('allocations').children.length===1&&document.getElementById('adjustmentSummary').innerText.includes('Estornos')"));
@@ -90,6 +91,9 @@ try{
   await until(()=>evaluate("document.getElementById('identity').innerText.includes('Administrador individual')&&!!document.querySelector('#recipientRows button')"));
   await rpc('Emulation.setDeviceMetricsOverride',{width:1280,height:900,deviceScaleFactor:1,mobile:false});
   await until(()=>evaluate('innerWidth===1280'));
+  assert.ok(await evaluate("!document.getElementById('c6Controls').hidden&&document.getElementById('c6Case').options.length===64"));
+  await evaluate("document.getElementById('c6Case').value='AT_01';document.getElementById('c6Test').click();true");
+  await until(()=>evaluate("document.getElementById('c6Result').innerText.includes('Aprovado no mock')"));
   await capture('04-administrador-desktop',true);
   await evaluate("document.querySelector('#recipientRows button').click();true");
   assert.ok(await evaluate("!document.getElementById('adminAction').hidden"));

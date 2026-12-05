@@ -23,6 +23,8 @@ jobs:
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: npm run check
       - run: npm test
+      - name: C6 local mock report (never external)
+        run: npm run c6:mock
       - name: Bounded SQLite load
         run: npm run load:hml
   postgres-hml:

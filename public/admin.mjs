@@ -12,6 +12,21 @@ async function request(path,options={},token=key){
   return response.json();
 }
 function exactMoney(value){const n=BigInt(value);return 'R$ '+(n/100n).toLocaleString('pt-BR')+','+(n%100n).toString().padStart(2,'0');}
+const bankLabels={c6bank:'C6 Bank',asaas:'Asaas',getnet:'Getnet',safe2pay:'Safe2Pay'};
+const moduleLabels={auth:'Autenticação',schedule:'Agendamento de pagamentos',checkout:'Checkout',statement:'Saldo e extrato',pix:'Pix',receivables:'Transações e recebíveis',automatic:'Pix Automático · mensalidades',bolepix:'BolePix'};
+let c6Evidence=null;
+function renderProviders(providers,c6,catalog){
+ el('providerCards').replaceChildren();el('c6Metrics').replaceChildren();el('c6Modules').replaceChildren();el('c6Case').replaceChildren();
+ for(const p of providers.items){const a=document.createElement('article'),h=document.createElement('h3'),v=document.createElement('strong'),s=document.createElement('p');h.textContent=bankLabels[p.provider]??p.provider;v.textContent=p.transport==='sandbox_read_only'?'Leitura sandbox':'Bloqueado';s.textContent='Produção desabilitada · sem teste bancário';a.append(h,v,s);el('providerCards').append(a);}
+ el('c6Panel').hidden=false;el('providerStatus').textContent='Integrações externas não homologadas.';
+ for(const [label,value] of [['Ambiente','Sandbox pendente'],['Autenticação','Não testada'],['Casos catalogados',String(c6.officialCases)],['Testes autenticados',String(c6.authenticatedTests)]]){const a=document.createElement('article'),h=document.createElement('small'),v=document.createElement('strong');h.textContent=label;v.textContent=value;a.append(h,v);el('c6Metrics').append(a);}
+ el('c6Scopes').textContent='Permissões concedidas: nenhuma confirmada · APIs habilitadas no banco: nenhuma confirmada.';
+ el('c6Notes').textContent='Tarifas: indisponíveis · Webhooks: bloqueados · Conciliação: não verificada · Histórico bancário: sem evidências.';
+ for(const m of c6.modules){const tr=document.createElement('tr');cell(tr,moduleLabels[m.module]??m.module);cell(tr,m.cases);cell(tr,'Somente preparação local');el('c6Modules').append(tr);}
+ for(const c of catalog.items){const o=document.createElement('option');o.value=c.code;o.textContent=c.code+' · '+(moduleLabels[c.module]??c.module);el('c6Case').append(o);}
+ el('c6Controls').hidden=!canManage();
+}
+function clearProviders(){c6Evidence=null;el('providerCards').replaceChildren();el('c6Panel').hidden=true;el('c6Controls').hidden=true;el('c6Result').textContent='';el('c6Evidence').disabled=true;el('c6Test').disabled=false;el('providerStatus').textContent='Conecte-se para consultar.';}
 function renderMonitoring(data){
   el('monitorKinds').replaceChildren();
   for(const [kind,b] of Object.entries(data.byKind)){
@@ -60,15 +75,15 @@ function render(){
 }
 function closeDetail(){el('ledgerRows').replaceChildren();el('ledgerSummary').textContent='';el('exportLedger').disabled=true;detailGeneration++;selected='';reportCursor='';adjustmentCursor='';el('adjustments').replaceChildren();el('adjustmentSummary').textContent='';el('moreAdjustments').disabled=true;el('detail').hidden=true;el('allocations').replaceChildren();el('reports').replaceChildren();}
 function disconnect(message='Não conectado'){
-  const old=key;generation++;key='';operator=null;cancelAction();el('identity').textContent='';el('reviewActionHeading').hidden=true;el('recipientActionHeading').hidden=true;items=[];cursor='';el('token').value='';el('otp').value='';el('status').textContent=message;closeDetail();el('monitorKinds').replaceChildren();el('monitorStatus').textContent='Conecte-se para consultar.';el('reviewRows').replaceChildren();el('recipientRows').replaceChildren();reviewCursor='';recipientCursor='';el('reviewStatus').textContent='Conecte-se para consultar.';el('recipientStatus').textContent='Conecte-se para consultar.';el('nextReview').disabled=true;el('nextRecipient').disabled=true;el('exportConsolidated').disabled=true;render();
+  const old=key;generation++;key='';operator=null;clearProviders();cancelAction();el('identity').textContent='';el('reviewActionHeading').hidden=true;el('recipientActionHeading').hidden=true;items=[];cursor='';el('token').value='';el('otp').value='';el('status').textContent=message;closeDetail();el('monitorKinds').replaceChildren();el('monitorStatus').textContent='Conecte-se para consultar.';el('reviewRows').replaceChildren();el('recipientRows').replaceChildren();reviewCursor='';recipientCursor='';el('reviewStatus').textContent='Conecte-se para consultar.';el('recipientStatus').textContent='Conecte-se para consultar.';el('nextReview').disabled=true;el('nextRecipient').disabled=true;el('exportConsolidated').disabled=true;render();
   if(old.startsWith('session_'))request('/v1/admin/session',{method:'DELETE'},old).catch(()=>{});
 }
 async function load(after=''){
   const run=++generation;closeDetail();
   try{
-    const [data,monitor,reviews,recipients,identity]=await Promise.all([request('/v1/overview?after='+encodeURIComponent(after)),request('/v1/monitoring'),request('/v1/review-cases'),request('/v1/recipient-finance'),request('/v1/admin/whoami')]);
+    const [data,monitor,reviews,recipients,identity,providers,c6,c6Catalog]=await Promise.all([request('/v1/overview?after='+encodeURIComponent(after)),request('/v1/monitoring'),request('/v1/review-cases'),request('/v1/recipient-finance'),request('/v1/admin/whoami'),request('/v1/providers/readiness'),request('/v1/providers/c6bank/readiness'),request('/v1/providers/c6bank/catalog')]);
     if(run!==generation)return;
-    operator=identity;el('identity').textContent=identity.individual?identity.operatorId+' · '+(identity.role==='admin'?'Administrador individual':'Auditor individual'):'Acesso legado · consulta';el('reviewActionHeading').hidden=!canManage();el('recipientActionHeading').hidden=!canManage();renderMonitoring(monitor);renderReview(reviews);renderRecipients(recipients);el('exportConsolidated').disabled=false;items=data.items;cursor=items.at(-1)?.id??'';el('status').textContent=canManage()?'Conectado · gestão fictícia':'Conectado · somente leitura';render();
+    operator=identity;el('identity').textContent=identity.individual?identity.operatorId+' · '+(identity.role==='admin'?'Administrador individual':'Auditor individual'):'Acesso legado · consulta';el('reviewActionHeading').hidden=!canManage();el('recipientActionHeading').hidden=!canManage();renderProviders(providers,c6,c6Catalog);renderMonitoring(monitor);renderReview(reviews);renderRecipients(recipients);el('exportConsolidated').disabled=false;items=data.items;cursor=items.at(-1)?.id??'';el('status').textContent=canManage()?'Conectado · gestão fictícia':'Conectado · somente leitura';render();
   }catch{if(run===generation)disconnect('Não foi possível consultar. Verifique o acesso.');}
 }
 async function connect(){
@@ -157,3 +172,11 @@ el('confirmAction').addEventListener('click',async()=>{
    if(run!==generation)return;cancelAction();await load();
  }catch{if(run===generation){el('actionStatus').textContent='Não foi possível concluir. Atualize antes de tentar novamente.';el('confirmAction').disabled=false;el('cancelAction').disabled=false;}}
 });
+
+el('c6Test').addEventListener('click',async()=>{
+ if(!canManage())return;const run=generation,code=el('c6Case').value;el('c6Test').disabled=true;el('c6Evidence').disabled=true;c6Evidence=null;
+ try{const result=await request('/v1/providers/c6bank/test-local',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({code})});
+ if(run!==generation)return;c6Evidence=result;el('c6Result').textContent=result.code+' · '+({passed:'Aprovado no mock',failed:'Falha local',blocked:'Bloqueado'})[result.status]+' · HTTP simulado: '+(result.httpStatus??'—')+' · NÃO é evidência bancária';el('c6Evidence').disabled=false;
+ }catch{if(run===generation)el('c6Result').textContent='Falha no teste local.';}finally{if(run===generation)el('c6Test').disabled=false;}
+});
+el('c6Evidence').addEventListener('click',()=>{if(!c6Evidence||!canManage())return;const url=URL.createObjectURL(new Blob([JSON.stringify(c6Evidence,null,2)],{type:'application/json'})),a=document.createElement('a');a.href=url;a.download='c6-evidencia-SIMULADA.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);});

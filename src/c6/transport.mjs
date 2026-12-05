@@ -1,0 +1,30 @@
+import {request,Agent} from 'node:https';
+import {readFileSync,statSync} from 'node:fs';
+import {createPrivateKey,X509Certificate} from 'node:crypto';
+// Empty until the bank confirms the official sandbox origin and API prefixes.
+// No environment-variable override, no production origin, no live request today.
+const approvedSandboxOrigins=Object.freeze([]);
+export function createC6MtlsTransport({enabled=false,environment,origin,crtPath,keyPath}={}){
+ if(enabled!==true||environment!=='sandbox'||!approvedSandboxOrigins.includes(origin))throw Error('C6 externo bloqueado: origem sandbox oficial não confirmada');
+ const read=p=>{if(typeof p!=='string'||!statSync(p).isFile()||statSync(p).size>65536)throw Error('Arquivo de credencial inválido');return readFileSync(p);};
+ let cert,key;
+ try{cert=read(crtPath);key=read(keyPath);const x=new X509Certificate(cert);if(!x.checkPrivateKey(createPrivateKey(key))||Date.parse(x.validFrom)>Date.now()||Date.parse(x.validTo)<=Date.now())throw Error();}catch{throw Error('Certificado ou chave C6 inválidos');}
+ const agent=new Agent({cert,key,rejectUnauthorized:true,minVersion:'TLSv1.2',keepAlive:true,maxSockets:4});
+ return Object.freeze({mode:'sandbox',close(){agent.destroy();},request({method,path,headers={},body}){
+  if(!['GET','POST','PUT','PATCH','DELETE'].includes(method)||typeof path!=='string'||!path.startsWith('/')||path.startsWith('//')||/[\\\r\n]/.test(path))throw Error('Requisição inválida');
+  const url=new URL(path,origin);
+  if(url.origin!==origin||url.hash)throw Error('Destino bloqueado');
+  return new Promise((resolve,reject)=>{
+   const req=request(url,{method,headers,agent,timeout:10000},res=>{
+    let size=0;const chunks=[];
+    res.on('data',chunk=>{size+=chunk.length;if(size>1048576){res.destroy();reject(Error('Resposta acima do limite'));}else chunks.push(chunk);});
+    res.on('error',()=>reject(Error('Falha na leitura C6')));
+    res.on('end',()=>{if(res.statusCode>=300&&res.statusCode<400)return reject(Error('Redirecionamento bloqueado'));resolve({status:res.statusCode,contentType:String(res.headers['content-type']??''),body:Buffer.concat(chunks)});});
+   });
+   const timer=setTimeout(()=>req.destroy(),10000);req.on('close',()=>clearTimeout(timer));
+   req.on('timeout',()=>req.destroy());req.on('error',()=>reject(Error('Falha de transporte C6; resultado incerto para escrita')));
+   req.end(body);
+  });
+ }});
+}
+export function externalC6Ready(){return false;}

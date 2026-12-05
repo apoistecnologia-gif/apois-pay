@@ -28,7 +28,7 @@ test('API: monitoramento global restrito e cotação por modalidade',async t=>{
   assert.equal((await req('/v1/monitoring','rides')).status,403);
   assert.equal((await req('/v1/providers/readiness','rides')).status,403);
   const readiness=await (await req('/v1/providers/readiness','auditor')).json();
-  assert.equal(readiness.items.length,3);assert.ok(readiness.items.every(x=>!x.productionEnabled&&!x.externalWrites&&!x.authenticatedTest));
+  assert.equal(readiness.items.length,4);assert.ok(readiness.items.every(x=>!x.productionEnabled&&!x.externalWrites&&!x.authenticatedTest));
   const res=await req('/v1/monitoring','auditor');assert.equal(res.status,200);const m=await res.json();
   assert.equal(m.byKind.ride.grossCents,'1500');assert.equal(m.queue.pending,1);assert.ok(m.queue.oldestCreatedAt);
   assert.equal((await req('/v1/tariffs/preview','deliveries',{operation:op,tariff})).status,403);

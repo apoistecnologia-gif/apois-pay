@@ -10,6 +10,9 @@ import {operatorSessions} from './operator-security.mjs';
 import {withActor} from './audit-context.mjs';
 import {hmlConfig} from './hml-config.mjs';
 import {providerReadiness} from './provider-readiness.mjs';
+import {c6Readiness} from './c6/readiness.mjs';
+import {catalog as c6Catalog} from './c6/catalog.mjs';
+import {runC6Mock} from './c6/mock.mjs';
 import {readFileSync} from 'node:fs';
 import {pathToFileURL} from 'node:url';
 import {InputError,calculateSplit} from './split.mjs';
@@ -170,6 +173,14 @@ export function makeServer({store,token,tokens,webhookKey,reportKey,adjustmentKe
           if(role!=='admin')return denied(res);
           const result=await store.recordReview(id,await body(req));return send(res,result.replayed?200:201,result);
         }
+      }
+      if(m==='GET'&&p==='/v1/providers/c6bank/readiness')return ['admin','auditor'].includes(role)?send(res,200,c6Readiness()):denied(res);
+      if(m==='GET'&&p==='/v1/providers/c6bank/catalog')return ['admin','auditor'].includes(role)?send(res,200,{items:c6Catalog,mode:'simulation_only'}):denied(res);
+      if(m==='POST'&&p==='/v1/providers/c6bank/test-local'){
+        if(role!=='admin'||!operator)return denied(res);
+        const input=await body(req);exact(input,['code']);
+        if(typeof input.code!=='string'||!c6Catalog.some(x=>x.code===input.code))throw new InputError('Código C6 inválido');
+        return send(res,200,await runC6Mock(input.code));
       }
       if(m==='GET'&&p==='/v1/providers/readiness')return ['admin','auditor'].includes(role)?send(res,200,{items:providerReadiness(),mode:'simulation_only'}):denied(res);
       if(m==='GET'&&p==='/v1/monitoring')return ['admin','auditor'].includes(role)?send(res,200,{...await store.monitoring(),worker:worker?.status()??{enabled:false,mode:'simulation_only'}}):denied(res);

@@ -6,3 +6,5 @@
 .workspace{margin-top:20px}.workspace .top{margin:0}.workspace h2{font-size:21px}.workspace p{font-size:14px}.workspace .table{margin:12px 0}.workspace td{font-size:14px}.workspace .table th{letter-spacing:.02em}.workspace .subtle{color:#52647b}
 
 #adminAction{margin-top:20px;border-left:4px solid #116d59}#adminAction h2{font-size:20px}#reviewRows td:last-child button+button{margin-left:8px}#identity{overflow-wrap:anywhere}
+
+.bank-status{color:#8a5b17;background:#fff4df;padding:6px 10px;border-radius:6px;font-size:12px;font-weight:650}.bank-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px;margin:12px 0}.bank-grid article{border:1px solid #dce5ed;border-radius:10px;padding:12px;background:#f7fafb}.bank-grid strong{display:block;font-size:18px;margin-top:7px}#c6Case{max-width:100%}#providerCards strong{font-size:18px}#c6Panel{margin-top:20px;border-top:1px solid #dce5ed;padding-top:16px}

@@ -8,3 +8,17 @@ node_modules/
 *.db
 *.log
 coverage/
+
+# Never version bank credentials or evidence
+*.crt
+*.key
+*.pem
+*.p12
+*.pfx
+*.cer
+*.csr
+*.jks
+*.docx
+artifacts/
+credentials/
+secrets/

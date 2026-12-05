@@ -57,3 +57,6 @@ Sem custódia, sem comissão por corrida ou entrega, mensalidades separadas, sem
 Configuração estrita CLI, carga sintética, recuperação após reinício e revisão de segurança. Não confundir RC com operação real; bloqueios externos mantidos.
 
 Contratos RC1: laboratórios dos dois apps atualizados; E2E de modo estrito com bancos sintéticos. Pendentes rotas e bancos HML reais autorizados e PSP externo.
+
+## C6 Bank HML
+Adaptador independente, catálogo do roteiro v3.0, mock e inventário administrativo; bloqueado para rede externa até confirmação oficial. Ver C6-HML.md.
