@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {once} from 'node:events';
-import {randomBytes} from 'node:crypto';
+import {randomBytes,generateKeyPairSync,sign} from 'node:crypto';
 import {openStore} from '../src/store.mjs';
 import {openPostgresStore} from '../src/postgres-store.mjs';
 import {makeServer} from '../src/server.mjs';
@@ -14,18 +14,45 @@ async function exercise(store){
  try{
   db=createAppDatabases({namespace:'gw'});
   const tokens={rides:secret(),deliveries:secret()},operators=[{id:'hml-op-gateway',role:'admin',token:secret(),totpHex:randomBytes(20).toString('hex')}];
-  const users={passenger:secret(),customer:secret(),other:secret()};
+  const {privateKey,publicKey}=generateKeyPairSync('rsa',{modulusLength:2048});
+  const pem=publicKey.export({type:'spki',format:'pem'}),issuer='urn:apois:hml:integration';
+  const now=Math.floor(Date.now()/1000);
+  const jwt=(sub,aud,changes={},header={alg:'RS256',typ:'JWT'},signingKey=privateKey)=>{
+   const encode=x=>Buffer.from(JSON.stringify(x)).toString('base64url');
+   const payload={iss:issuer,aud,sub,iat:now,exp:now+240,role:'authenticated',mode:'simulation_only',...changes};
+   const prefix=encode(header)+'.'+encode(payload);
+   return prefix+'.'+sign('RSA-SHA256',Buffer.from(prefix),signingKey).toString('base64url');
+  };
+  const rideAud='apois-hml-ride',deliveryAud='apois-hml-delivery';
+  const users={passenger:jwt('hml-gw-passenger',rideAud),customer:jwt('hml-gw-customer',deliveryAud),other:jwt('hml-other',rideAud)};
   for(const [id,role] of [['hml-gw-driver','driver'],['hml-gw-merchant','merchant'],['hml-gw-courier','courier']]){
    await store.register({id,role});await store.registerRecipientFinance({recipientId:id,version:1,status:'pending',reason:'initial_review'});
   }
   const before=await store.monitoring();
   server=makeServer({store,tokens,operators,strict:true});server.listen(0,'127.0.0.1');await once(server,'listening');
   const payPort=server.address().port,mode='simulation_only';
-  ride=await rideGateway({mode,payToken:tokens.rides,payPort,loadRide:db.loadRide,actors:[{id:'hml-gw-passenger',token:users.passenger},{id:'hml-other',token:users.other}]});
-  delivery=await deliveryGateway({mode,payToken:tokens.deliveries,payPort,loadOrder:db.loadOrder,actors:[{id:'hml-gw-customer',token:users.customer}]});
+  ride=await rideGateway({mode,payToken:tokens.rides,payPort,loadRide:db.loadRide,jwt:{publicKey:pem,issuer,audience:rideAud}});
+  delivery=await deliveryGateway({mode,payToken:tokens.deliveries,payPort,loadOrder:db.loadOrder,jwt:{publicKey:pem,issuer,audience:deliveryAud}});
   const request=(g,id,token,method='GET',extra={})=>fetch('http://127.0.0.1:'+g.port+'/hml/pay/'+id,{method,headers:{Authorization:'Bearer '+token,...extra.headers},...(extra.body?{body:extra.body}:{})});
   const rr='hml-gw-ride',dr='hml-gw-order';
   assert.equal((await request(ride,rr,tokens.rides)).status,401);
+  const invalid=[
+   jwt('hml-gw-passenger',rideAud,{exp:now-1,iat:now-60}),
+   jwt('hml-gw-passenger',rideAud,{iat:now+30,exp:now+60}),
+   jwt('hml-gw-passenger',rideAud,{nbf:now+60}),
+   jwt('hml-gw-passenger',rideAud,{exp:now+3600}),
+   jwt('hml-gw-passenger',rideAud,{iss:'urn:apois:hml:wrong'}),
+   jwt('hml-gw-passenger',rideAud,{role:'service_role'}),
+   jwt('hml-gw-passenger',rideAud,{mode:'production'}),
+   jwt('real-user',rideAud),jwt('hml-gw-passenger',rideAud,{}, {alg:'none',typ:'JWT'}),
+   jwt('hml-gw-passenger',rideAud,{}, {alg:'HS256',typ:'JWT'}),
+   jwt('hml-gw-passenger',rideAud,{}, {alg:'RS256',typ:'JWT',jku:'https://example.invalid'}),
+   jwt('hml-gw-passenger',rideAud,{}, {alg:'RS256',typ:'JWT'},generateKeyPairSync('rsa',{modulusLength:2048}).privateKey),
+   users.passenger.slice(0,-8)+'AAAAAAAA'
+  ];
+  for(const token of invalid)assert.equal((await request(ride,rr,token)).status,401);
+  assert.equal((await request(delivery,dr,jwt('hml-gw-customer',rideAud))).status,401);
+
   assert.equal((await request(ride,rr,users.customer)).status,401);
   assert.equal((await request(ride,rr,users.other)).status,404);
   assert.equal((await request(delivery,dr,users.passenger)).status,401);
@@ -61,5 +88,5 @@ async function exercise(store){
   assert.equal((await db.loadRide(rr)).fare_amount_cents,1575);assert.equal((await db.loadOrder(dr)).order.total,'37.25');
  }finally{await Promise.all([ride?.close(),delivery?.close()]);if(server)await new Promise(resolve=>server.close(resolve));db?.close();await store.close();}
 }
-test('Três serviços HTTP isolados: gateways dos apps, PAY SQLite, autorização e conservação',async()=>exercise(openStore(':memory:',{requireFinancialProfile:true})));
-test('Três serviços HTTP isolados: gateways dos apps e PAY PostgreSQL',{skip:process.env.APOIS_PAY_PG_TEST!=='1'},async()=>exercise(await openPostgresStore({password:process.env.APOIS_PAY_HML_APP_PASSWORD,requireFinancialProfile:true})));
+test('Três serviços HTTP isolados: JWT RSA de laboratório, PAY SQLite e conservação',async()=>exercise(openStore(':memory:',{requireFinancialProfile:true})));
+test('Três serviços HTTP isolados: JWT RSA de laboratório e PAY PostgreSQL',{skip:process.env.APOIS_PAY_PG_TEST!=='1'},async()=>exercise(await openPostgresStore({password:process.env.APOIS_PAY_HML_APP_PASSWORD,requireFinancialProfile:true})));
