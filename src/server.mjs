@@ -13,6 +13,7 @@ import {providerReadiness} from './provider-readiness.mjs';
 import {c6Readiness} from './c6/readiness.mjs';
 import {catalog as c6Catalog} from './c6/catalog.mjs';
 import {runC6Mock} from './c6/mock.mjs';
+import {attemptInput} from './c6/journal.mjs';
 import {readFileSync} from 'node:fs';
 import {pathToFileURL} from 'node:url';
 import {InputError,calculateSplit} from './split.mjs';
@@ -174,13 +175,20 @@ export function makeServer({store,token,tokens,webhookKey,reportKey,adjustmentKe
           const result=await store.recordReview(id,await body(req));return send(res,result.replayed?200:201,result);
         }
       }
-      if(m==='GET'&&p==='/v1/providers/c6bank/readiness')return ['admin','auditor'].includes(role)?send(res,200,c6Readiness()):denied(res);
+      if(m==='GET'&&p==='/v1/providers/c6bank/readiness')return ['admin','auditor'].includes(role)?send(res,200,{...c6Readiness(),mockHistory:await store.c6AttemptSummary()}):denied(res);
       if(m==='GET'&&p==='/v1/providers/c6bank/catalog')return ['admin','auditor'].includes(role)?send(res,200,{items:c6Catalog,mode:'simulation_only'}):denied(res);
       if(m==='POST'&&p==='/v1/providers/c6bank/test-local'){
         if(role!=='admin'||!operator)return denied(res);
-        const input=await body(req);exact(input,['code']);
-        if(typeof input.code!=='string'||!c6Catalog.some(x=>x.code===input.code))throw new InputError('Código C6 inválido');
-        return send(res,200,await runC6Mock(input.code));
+        const input=attemptInput(await body(req));
+        return send(res,200,await store.recordC6Attempt(input,await runC6Mock(input.code)));
+      }
+      if(m==='GET'&&p==='/v1/providers/c6bank/history')return ['admin','auditor'].includes(role)?send(res,200,{items:await store.listC6Attempts(Number(url.searchParams.get('after')??0)),mode:'simulation_only'}):denied(res);
+      if(m==='GET'&&p==='/v1/providers/c6bank/subscriptions')return ['admin','auditor'].includes(role)?send(res,200,{items:await store.listC6Subscriptions(url.searchParams.get('after')??''),mode:'simulation_only'}):denied(res);
+      if(m==='POST'&&['/v1/providers/c6bank/subscriptions','/v1/providers/c6bank/subscriptions/consent','/v1/providers/c6bank/subscriptions/receipt'].includes(p)){
+        if(role!=='admin'||!operator)return denied(res);
+        const input=await body(req);
+        const result=await (p.endsWith('/consent')?store.recordC6Consent(input):p.endsWith('/receipt')?store.recordC6Receipt(input):store.registerC6Subscription(input));
+        return send(res,result.replayed?200:201,result);
       }
       if(m==='GET'&&p==='/v1/providers/readiness')return ['admin','auditor'].includes(role)?send(res,200,{items:providerReadiness(),mode:'simulation_only'}):denied(res);
       if(m==='GET'&&p==='/v1/monitoring')return ['admin','auditor'].includes(role)?send(res,200,{...await store.monitoring(),worker:worker?.status()??{enabled:false,mode:'simulation_only'}}):denied(res);

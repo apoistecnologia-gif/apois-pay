@@ -2,6 +2,7 @@ import {DatabaseSync} from 'node:sqlite';
 import {randomUUID,createHash} from 'node:crypto';
 import {installFinancial} from './financial.mjs';
 import {currentActor} from './audit-context.mjs';
+import {attemptInput,mockRecord,attemptView,cursorInput,subscriptionInput,consentInput,receiptInput,subscriptionView,eventReplay,localId} from './c6/journal.mjs';
 import {checkEligibility} from './recipient-finance.mjs';
 import {calculateSplit,identifier,fail} from './split.mjs';
 export class Conflict extends Error {}
@@ -35,14 +36,63 @@ export function openStore(path,{requireFinancialProfile=false}={}){
   db.exec(`CREATE TABLE IF NOT EXISTS operator_totp_steps(
     operator_id TEXT PRIMARY KEY, last_step INTEGER NOT NULL CHECK(last_step>=0));
   `);
+  db.exec(`CREATE TABLE IF NOT EXISTS c6_mock_attempts(
+ seq INTEGER PRIMARY KEY AUTOINCREMENT, attempt_id TEXT NOT NULL UNIQUE, code TEXT NOT NULL,
+ status TEXT NOT NULL CHECK(status IN ('passed','failed','blocked')), http_status INTEGER CHECK(http_status BETWEEN 100 AND 599),
+ actor TEXT NOT NULL, created_at TEXT NOT NULL, CHECK(status<>'blocked' OR http_status IS NULL));
+CREATE TABLE IF NOT EXISTS c6_subscriptions(
+ reference TEXT PRIMARY KEY,partner_id TEXT NOT NULL,period TEXT NOT NULL,amount_cents INTEGER NOT NULL CHECK(amount_cents BETWEEN 1 AND 100000000),due_date TEXT NOT NULL,created_at TEXT NOT NULL,UNIQUE(partner_id,period));
+CREATE TABLE IF NOT EXISTS c6_subscription_events(
+ seq INTEGER PRIMARY KEY AUTOINCREMENT,event_id TEXT UNIQUE NOT NULL,reference TEXT NOT NULL REFERENCES c6_subscriptions(reference),
+ event_type TEXT NOT NULL CHECK(event_type IN ('consent','receipt')),consent TEXT,e2e_id TEXT UNIQUE,amount_cents INTEGER,created_at TEXT NOT NULL,
+ CHECK((event_type='consent' AND consent IS NOT NULL AND consent IN ('granted','revoked') AND e2e_id IS NULL AND amount_cents IS NULL) OR (event_type='receipt' AND consent IS NULL AND e2e_id IS NOT NULL AND amount_cents IS NOT NULL AND amount_cents BETWEEN 1 AND 100000000)));
+CREATE TRIGGER IF NOT EXISTS c6_mock_attempts_no_update BEFORE UPDATE ON c6_mock_attempts BEGIN SELECT RAISE(ABORT,'C6 append only'); END;
+CREATE TRIGGER IF NOT EXISTS c6_mock_attempts_no_delete BEFORE DELETE ON c6_mock_attempts BEGIN SELECT RAISE(ABORT,'C6 append only'); END;
+CREATE TRIGGER IF NOT EXISTS c6_subscriptions_no_update BEFORE UPDATE ON c6_subscriptions BEGIN SELECT RAISE(ABORT,'C6 append only'); END;
+CREATE TRIGGER IF NOT EXISTS c6_subscriptions_no_delete BEFORE DELETE ON c6_subscriptions BEGIN SELECT RAISE(ABORT,'C6 append only'); END;
+CREATE TRIGGER IF NOT EXISTS c6_subscription_events_no_update BEFORE UPDATE ON c6_subscription_events BEGIN SELECT RAISE(ABORT,'C6 append only'); END;
+CREATE TRIGGER IF NOT EXISTS c6_subscription_events_no_delete BEFORE DELETE ON c6_subscription_events BEGIN SELECT RAISE(ABORT,'C6 append only'); END;`);
   const now=()=>new Date().toISOString();
   const tx=fn=>{db.exec('BEGIN IMMEDIATE');try{const value=fn();db.exec('COMMIT');return value;}catch(e){db.exec('ROLLBACK');throw e;}};
   const audit=(action,target)=>db.prepare('INSERT INTO audit(action,target,created_at,actor) VALUES(?,?,?,?)').run(action,target,now(),currentActor());
   const recipient=id=>db.prepare('SELECT id,role,active,created_at FROM recipients WHERE id=?').get(id);
   const serialize=row=>({id:row.id,reference:row.reference,createdAt:row.created_at,...JSON.parse(row.payload)});
   const financial=installFinancial(db,{tx,audit,serialize,Conflict,Missing,requireFinancialProfile});
+  const sub=id=>{const r=db.prepare('SELECT * FROM c6_subscriptions WHERE reference=?').get(id);if(!r)throw new Missing('Mensalidade fictícia não encontrada');return r;};
+  const events=id=>db.prepare('SELECT * FROM c6_subscription_events WHERE reference=? ORDER BY seq').all(id);
+  const view=id=>subscriptionView(sub(id),events(id));
+  const event=(input,type)=>tx(()=>{
+    sub(input.reference);const old=db.prepare('SELECT * FROM c6_subscription_events WHERE event_id=?').get(input.eventId);
+    if(eventReplay(old,input,type,Conflict))return {...view(input.reference),replayed:true};
+    const history=events(input.reference);if(history.length>=100)throw new Conflict('Limite local de eventos');
+    if(type==='receipt'){
+      const prior=db.prepare('SELECT * FROM c6_subscription_events WHERE e2e_id=?').get(input.e2eId);
+      if(prior)throw new Conflict('EndToEnd fictício já vinculado a outro evento');
+    }else if(history.some(e=>e.consent==='revoked'))throw new Conflict('Consentimento revogado: nova jornada necessária');
+    db.prepare('INSERT INTO c6_subscription_events(event_id,reference,event_type,consent,e2e_id,amount_cents,created_at) VALUES(?,?,?,?,?,?,?)').run(input.eventId,input.reference,type,input.consent??null,input.e2eId??null,input.amountCents??null,now());
+    audit('c6.subscription_'+type,input.reference);return {...view(input.reference),replayed:false};
+  });
   return {
     ...financial,
+    recordC6Attempt(input,result){
+      const a=attemptInput(input),m=mockRecord(a,result);
+      return tx(()=>{const old=db.prepare('SELECT * FROM c6_mock_attempts WHERE attempt_id=?').get(a.attemptId);
+        if(old){if(old.code!==a.code)throw new Conflict('Tentativa reutilizada');return {...attemptView(old),replayed:true};}
+        db.prepare('INSERT INTO c6_mock_attempts(attempt_id,code,status,http_status,actor,created_at) VALUES(?,?,?,?,?,?)').run(a.attemptId,a.code,m.status,m.httpStatus,currentActor(),now());
+        audit('c6.mock_'+m.status,a.attemptId);return {...attemptView(db.prepare('SELECT * FROM c6_mock_attempts WHERE attempt_id=?').get(a.attemptId)),replayed:false};
+      });
+    },
+    listC6Attempts(after=0){cursorInput(after);return db.prepare('SELECT * FROM c6_mock_attempts WHERE seq>? ORDER BY seq LIMIT 100').all(after).map(attemptView);},
+    c6AttemptSummary(){return Object.fromEntries(db.prepare('SELECT status,count(*) AS n FROM c6_mock_attempts GROUP BY status').all().map(r=>[r.status,r.n]));},
+    registerC6Subscription(input){const p=subscriptionInput(input);return tx(()=>{
+      const old=db.prepare('SELECT * FROM c6_subscriptions WHERE reference=? OR (partner_id=? AND period=?)').all(p.reference,p.partnerId,p.period);
+      if(old.length){const r=old[0];if(old.length!==1||r.reference!==p.reference||r.partner_id!==p.partnerId||r.period!==p.period||r.amount_cents!==p.amountCents||r.due_date!==p.dueDate)throw new Conflict('Mensalidade já cadastrada');return {...view(p.reference),replayed:true};}
+      db.prepare('INSERT INTO c6_subscriptions VALUES(?,?,?,?,?,?)').run(p.reference,p.partnerId,p.period,p.amountCents,p.dueDate,now());audit('c6.subscription_registered',p.reference);return {...view(p.reference),replayed:false};
+    });},
+    recordC6Consent(input){return event(consentInput(input),'consent');},
+    recordC6Receipt(input){return event(receiptInput(input),'receipt');},
+    getC6Subscription(id){return view(localId(id));},
+    listC6Subscriptions(after=''){if(after!=='')localId(after);return db.prepare('SELECT reference FROM c6_subscriptions WHERE reference>? ORDER BY reference LIMIT 100').all(after).map(r=>view(r.reference));},
     consumeOperatorStep(id,step){
       if(!/^hml-op-[A-Za-z0-9_-]{1,64}$/.test(id)||!Number.isSafeInteger(step)||step<0)fail('Operador inválido');
       return tx(()=>{

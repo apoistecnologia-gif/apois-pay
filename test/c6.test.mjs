@@ -83,6 +83,15 @@ test('C6 API: admin individual only mock, auditor read-only, service denied',asy
  assert.equal((await req(base+'readiness',rides)).status,403);
  const readiness=await (await req(base+'readiness',b)).json();assert.equal(readiness.officialCases,64);assert.equal(readiness.authenticatedTests,0);
  assert.equal((await req(base+'test-local',b,{code:'AT_01'})).status,403);
- assert.equal((await req(base+'test-local',a,{code:'INVALID'})).status,400);
- const result=await (await req(base+'test-local',a,{code:'AT_01'})).json();assert.equal(result.mode,'simulated');assert.equal(result.status,'passed');
+ assert.equal((await req(base+'test-local',a,{code:'INVALID',attemptId:'hml-invalid'})).status,400);
+ const result=await (await req(base+'test-local',a,{code:'AT_01',attemptId:'hml-attempt-api'})).json();assert.equal(result.mode,'simulated');assert.equal(result.status,'passed');assert.equal(result.actor,admin.id);
+ const replay=await (await req(base+'test-local',a,{code:'AT_01',attemptId:'hml-attempt-api'})).json();assert.equal(replay.replayed,true);
+ assert.equal((await req(base+'test-local',a,{code:'C_07',attemptId:'hml-attempt-api'})).status,409);
+ assert.equal((await (await req(base+'history',b)).json()).items.length,1);
+ assert.equal((await req(base+'history',rides)).status,403);
+ const sub={reference:'hml-api-month',partnerId:'hml-api-partner',period:'2026-12',amountCents:9900,dueDate:'2026-12-15'};
+ assert.equal((await req(base+'subscriptions',b,sub)).status,403);assert.equal((await req(base+'subscriptions',a,sub)).status,201);
+ assert.equal((await req(base+'subscriptions/consent',a,{eventId:'hml-api-consent',reference:sub.reference,consent:'granted'})).status,201);
+ assert.equal((await req(base+'subscriptions/receipt',a,{eventId:'hml-api-receipt',reference:sub.reference,e2eId:'hml-api-e2e',amountCents:9900})).status,201);
+ const monthly=(await (await req(base+'subscriptions',b)).json()).items[0];assert.equal(monthly.status,'matched_simulated');assert.equal(monthly.settled,false);
 });

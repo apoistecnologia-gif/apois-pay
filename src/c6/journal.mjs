@@ -1,0 +1,44 @@
+// Local-only C6 HML journal. No raw provider responses or personal/bank identifiers.
+import {getCase} from './catalog.mjs';
+import {projectSyntheticSubscription} from './finance.mjs';
+import {fail} from '../split.mjs';
+import {exact} from '../security.mjs';
+export const localId=v=>{if(typeof v!=='string'||!/^hml-[A-Za-z0-9_-]{1,100}$/.test(v))fail('ID fictício obrigatório');return v;};
+export const cursorInput=v=>{if(!Number.isSafeInteger(v)||v<0)fail('Cursor inválido');return v;};
+export function attemptInput(input){
+ exact(input,['attemptId','code']);localId(input.attemptId);
+ try{getCase(input.code);}catch{fail('Código C6 inválido');}
+ return {attemptId:input.attemptId,code:input.code};
+}
+export function mockRecord(input,result){
+ const c=getCase(input.code);
+ if(result?.mode!=='simulated'||result.code!==c.code||!['passed','failed','blocked'].includes(result.status))fail('Resultado local inválido');
+ const status=result.status,http=result.httpStatus;
+ if(status==='passed'&&http!==c.expected||status==='blocked'&&http!==null||http!==null&&(!Number.isInteger(http)||http<100||http>599))fail('HTTP local inválido');
+ return {attemptId:input.attemptId,code:c.code,module:c.module,status,httpStatus:http,expectedHttp:c.expected,mode:'simulated',bankAuthenticated:false};
+}
+export function attemptView(r){
+ const c=getCase(r.code);
+ return {seq:Number(r.seq),attemptId:r.attempt_id,code:r.code,module:c.module,status:r.status,httpStatus:r.http_status===null?null:Number(r.http_status),expectedHttp:c.expected,actor:r.actor,at:new Date(r.created_at).toISOString(),mode:'simulated',bankAuthenticated:false,responseBody:r.status==='blocked'?null:{mock:true,case:r.code,message:'Registro local de status; não é retorno bancário'},reason:r.status==='blocked'?c.note||'Contrato pendente':r.status==='failed'?'Falha local de contrato':undefined};
+}
+export function subscriptionInput(input){
+ exact(input,['reference','partnerId','period','amountCents','dueDate']);
+ const {reference,partnerId,period,amountCents,dueDate}=input;localId(reference);localId(partnerId);
+ if(typeof period!=='string'||! /^\d{4}-(0[1-9]|1[0-2])$/.test(period)||typeof dueDate!=='string'||! /^\d{4}-\d{2}-\d{2}$/.test(dueDate)||dueDate.slice(0,7)!==period||!Number.isFinite(Date.parse(dueDate))||new Date(dueDate).toISOString().slice(0,10)!==dueDate||!Number.isSafeInteger(amountCents)||amountCents<1||amountCents>100000000)fail('Mensalidade inválida');
+ return {reference,partnerId,period,amountCents,dueDate};
+}
+export function consentInput(input){exact(input,['eventId','reference','consent']);localId(input.eventId);localId(input.reference);if(!['granted','revoked'].includes(input.consent))fail('Consentimento fictício inválido');return {...input};}
+export function receiptInput(input){exact(input,['eventId','reference','e2eId','amountCents']);localId(input.eventId);localId(input.reference);localId(input.e2eId);if(!Number.isSafeInteger(input.amountCents)||input.amountCents<1||input.amountCents>100000000)fail('Valor fictício inválido');return {...input};}
+export function subscriptionView(r,events,today=new Date().toISOString().slice(0,10)){
+ let consent='pending';const receipts=[];let afterRevocation=false,receiptWithoutConsent=false;
+ for(const e of events){if(e.event_type==='consent'){consent=e.consent;if(consent==='revoked')afterRevocation=true;}
+ else if(e.event_type==='receipt'){if(consent!=='granted'||afterRevocation)receiptWithoutConsent=true;receipts.push({mode:'simulated',reference:r.reference,amountCents:Number(e.amount_cents),currency:'BRL',e2eId:e.e2e_id});}}
+ const p=projectSyntheticSubscription({kind:'subscription',reference:r.reference,amountCents:Number(r.amount_cents),consent,receipts});
+ const review=p.review||receiptWithoutConsent;
+ return {...p,review,status:review?'manual_review':p.status,partnerId:r.partner_id,period:r.period,amountCents:Number(r.amount_cents),dueDate:String(r.due_date).slice(0,10),overdue:!review&&p.matched===0&&String(r.due_date).slice(0,10)<today,events:events.length,bankAuthenticated:false};
+}
+export function eventReplay(row,input,type,Conflict){
+ if(!row)return false;
+ if(row.reference!==input.reference||row.event_type!==type||(type==='consent'?row.consent!==input.consent:row.e2e_id!==input.e2eId||Number(row.amount_cents)!==input.amountCents))throw new Conflict('Evento fictício conflitante');
+ return true;
+}

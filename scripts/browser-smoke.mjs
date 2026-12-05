@@ -43,6 +43,7 @@ async function capture(name,full=false){
   writeFileSync(join('artifacts/panel-hml',name+'.png'),Buffer.from(image.data,'base64'));
 }
 try{
+  store.registerC6Subscription({reference:'hml-browser-month',partnerId:'hml-browser-partner',period:'2026-12',amountCents:9900,dueDate:'2026-12-15'});
   store.register({id:'hml-browser-driver',role:'driver'});
   store.registerRecipientFinance({recipientId:'hml-browser-driver',version:1,status:'pending',reason:'initial_review'});
   store.registerRecipientFinance({recipientId:'hml-browser-driver',version:2,status:'approved',reason:'fixture_verified'});
@@ -67,6 +68,7 @@ try{
   assert.ok(await evaluate("document.getElementById('recipientRows').innerText.includes('Aprovado')&&document.getElementById('reviewRows').children.length===1&&document.getElementById('reviewActionHeading').hidden&&document.getElementById('recipientActionHeading').hidden&&!document.getElementById('exportConsolidated').disabled"));
   assert.ok(await evaluate("document.documentElement.scrollWidth<=innerWidth"));
   assert.ok(await evaluate("document.getElementById('c6Modules').children.length===8&&document.getElementById('c6Controls').hidden&&document.getElementById('c6Metrics').innerText.includes('64')"));
+  assert.ok(await evaluate("document.getElementById('c6History').children.length===0&&document.getElementById('c6Subscriptions').children.length===1"));
   await capture('01-auditor-desktop',true);
   await evaluate("document.querySelector('#rows button').click();true");
   await until(()=>evaluate("document.getElementById('allocations').children.length===1&&document.getElementById('adjustmentSummary').innerText.includes('Estornos')"));
@@ -94,6 +96,7 @@ try{
   assert.ok(await evaluate("!document.getElementById('c6Controls').hidden&&document.getElementById('c6Case').options.length===64"));
   await evaluate("document.getElementById('c6Case').value='AT_01';document.getElementById('c6Test').click();true");
   await until(()=>evaluate("document.getElementById('c6Result').innerText.includes('Aprovado no mock')"));
+  await until(()=>evaluate("document.getElementById('c6History').children.length===1&&!document.getElementById('c6ExportHistory').disabled"));
   await capture('04-administrador-desktop',true);
   await evaluate("document.querySelector('#recipientRows button').click();true");
   assert.ok(await evaluate("!document.getElementById('adminAction').hidden"));

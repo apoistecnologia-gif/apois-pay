@@ -206,3 +206,20 @@ test('PostgreSQL real: fila e evidência sobrevivem a reabertura do pool', {skip
   assert.equal((await s.ingest(event)).replayed,true);assert.equal((await s.getFinancial(operation.id)).state,'settled');
  }finally{await s.close();}
 });
+
+test('PostgreSQL real: C6 journal concurrent replay and isolated monthly ledger',{skip:!enabled},async()=>{
+ const {runC6Mock}=await import('../src/c6/mock.mjs'),{withActor}=await import('../src/audit-context.mjs');
+ const opts={password:process.env.APOIS_PAY_HML_APP_PASSWORD};let s=await openPostgresStore(opts);
+ try{
+ const a={attemptId:'hml-pg-c6-attempt',code:'AT_01'},mock=await runC6Mock(a.code);
+ const attempts=await Promise.all([withActor('hml-op-pg-c6',()=>s.recordC6Attempt(a,mock)),withActor('hml-op-pg-c6',()=>s.recordC6Attempt(a,mock))]);
+ assert.equal(attempts.filter(x=>!x.replayed).length,1);assert.equal(attempts[0].actor,'hml-op-pg-c6');
+ const m={reference:'hml-pg-c6-month',partnerId:'hml-pg-c6-partner',period:'2026-12',amountCents:9900,dueDate:'2026-12-15'};
+ const subs=await Promise.all([s.registerC6Subscription(m),s.registerC6Subscription(m)]);assert.equal(subs.filter(x=>!x.replayed).length,1);
+ await s.recordC6Consent({eventId:'hml-pg-c6-consent',reference:m.reference,consent:'granted'});
+ const e={eventId:'hml-pg-c6-receipt',reference:m.reference,e2eId:'hml-pg-c6-e2e',amountCents:9900};
+ const rs=await Promise.all([s.recordC6Receipt(e),s.recordC6Receipt(e)]);assert.equal(rs.filter(x=>!x.replayed).length,1);assert.equal(rs[0].settled,false);
+ await assert.rejects(s.recordC6Receipt({...e,eventId:'hml-pg-c6-other'}));
+ await s.close();s=await openPostgresStore(opts);assert.equal((await s.getC6Subscription(m.reference)).status,'matched_simulated');assert.equal((await s.listC6Attempts()).find(x=>x.attemptId===a.attemptId).actor,'hml-op-pg-c6');
+ }finally{await s.close();}
+});
