@@ -71,6 +71,7 @@ try{
   assert.ok(await evaluate("document.getElementById('c6Modules').children.length===8&&document.getElementById('c6Controls').hidden&&document.getElementById('c6Metrics').innerText.includes('64')"));
   assert.ok(await evaluate("document.getElementById('c6History').children.length===0&&document.getElementById('c6Subscriptions').children.length===1"));
   assert.ok(await evaluate("document.getElementById('subscriptionManage').hidden&&document.querySelectorAll('#volumeChart progress').length===3"));
+  assert.ok(await evaluate("document.getElementById('c6CatalogRows').children.length===64&&!document.getElementById('auditPanel').hidden&&document.getElementById('providerCards').children.length===4"));
   await evaluate("document.getElementById('navToggle').click();true");assert.ok(await evaluate("document.getElementById('shell').classList.contains('collapsed')&&document.getElementById('navToggle').getAttribute('aria-expanded')==='false'"));
   await evaluate("document.getElementById('navToggle').click();document.querySelector('[data-kind=delivery]').click();true");assert.equal(await evaluate("document.getElementById('rows').children.length"),0);
   await evaluate("document.querySelector('[data-kind=ride]').click();true");assert.equal(await evaluate("document.getElementById('rows').children.length"),1);
@@ -104,6 +105,17 @@ try{
   await evaluate("document.getElementById('c6Case').value='AT_01';document.getElementById('c6Test').click();true");
   await until(()=>evaluate("document.getElementById('c6Result').innerText.includes('Aprovado no mock')"));
   await until(()=>evaluate("document.getElementById('c6History').children.length===1&&!document.getElementById('c6ExportHistory').disabled"));
+  await evaluate("document.getElementById('c6Family').value='automatic';document.getElementById('c6Family').dispatchEvent(new Event('change'));true");
+  assert.equal(await evaluate("document.getElementById('c6CatalogRows').children.length"),15);
+  await evaluate("document.getElementById('c6Family').value='';document.getElementById('c6Family').dispatchEvent(new Event('change'));document.getElementById('c6Batch').click();true");
+  await until(()=>evaluate("document.getElementById('c6BatchStatus').textContent.includes('Lote concluído')&&!document.getElementById('c6BatchExport').disabled"));
+  assert.ok(await evaluate("document.getElementById('c6BatchStatus').textContent.includes('64/64')&&document.getElementById('c6BatchStatus').textContent.includes('52 aprovados')&&document.getElementById('c6BatchStatus').textContent.includes('12 bloqueados')"));
+  assert.equal(store.listC6Attempts().length,65);
+  await evaluate("document.getElementById('c6HistoryFilter').value='blocked';document.getElementById('c6HistoryFilter').dispatchEvent(new Event('change'));true");
+  assert.equal(await evaluate("document.getElementById('c6History').children.length"),12);
+  await evaluate("document.getElementById('c6HistoryFilter').value='';document.getElementById('c6HistoryFilter').dispatchEvent(new Event('change'));true");
+  assert.ok(await evaluate("document.getElementById('auditRows').children.length>0"));
+  await evaluate("document.getElementById('c6Batch').scrollIntoView();true");await capture('08-homologacao-lote-desktop');
   assert.ok(await evaluate("!document.getElementById('subscriptionManage').hidden"));
   await evaluate("document.getElementById('subPartner').value='hml-browser-new';document.getElementById('subPeriod').value='2026-12';document.getElementById('subDue').value='2026-12-20';document.getElementById('subAmount').value='12,34';document.getElementById('subCreate').click();true");
   assert.ok(await evaluate("!document.getElementById('adminAction').hidden&&document.getElementById('actionDescription').textContent.includes('12,34')"));
