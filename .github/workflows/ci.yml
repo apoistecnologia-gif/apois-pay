@@ -64,7 +64,9 @@ jobs:
         env:
           APOIS_PAY_PG_TEST: '1'
           APOIS_PAY_HML_APP_PASSWORD: ci-only-app-disposable-not-a-secret
-        run: node --test test/postgres.test.mjs
+        run: |
+          node --test test/postgres.test.mjs
+          node --test test/app-databases.test.mjs
       - name: Backup and restore isolated synthetic records
         env:
           CONTAINER_ID: ${{ job.services.postgres.id }}

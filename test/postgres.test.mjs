@@ -99,3 +99,17 @@ test('PostgreSQL real: ajustes concorrentes, teto bruto, replay e trilha imutáv
     }finally{c.release();await pool.end();}
   }finally{await s.close();}
 });
+
+test('PostgreSQL real: monitoramento agregado por modalidade e fila', {skip:!enabled},async()=>{
+ const s=await openPostgresStore({password:process.env.APOIS_PAY_HML_APP_PASSWORD});
+ try{
+  const before=await s.monitoring();
+  await s.register({id:'pg-monitor-platform',role:'platform'});
+  await s.create({reference:'pg-monitor-subscription',kind:'subscription',totalCents:9900,feeCents:99,feePayerId:'pg-monitor-platform',recipients:[{id:'pg-monitor-platform',role:'platform',grossCents:9900}]},'pg-monitor-key');
+  const after=await s.monitoring();
+  assert.equal(after.byKind.subscription.count,before.byKind.subscription.count+1);
+  assert.equal(BigInt(after.byKind.subscription.grossCents)-BigInt(before.byKind.subscription.grossCents),9900n);
+  assert.equal(BigInt(after.byKind.subscription.feeCents)-BigInt(before.byKind.subscription.feeCents),99n);
+  assert.equal(after.queue.pending,before.queue.pending+1);assert.equal(after.custody,false);
+ }finally{await s.close();}
+});

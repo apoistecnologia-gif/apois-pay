@@ -32,3 +32,6 @@ Consultar HML-0.4.md: projeção de recebíveis, relatórios independentes simul
 
 ## Extensão 0.5
 Consultar HML-0.5.md para eventos independentes de ajuste, proteção de principal e revisão manual. Sem devoluções automáticas.
+
+## Extensão 0.6
+Consultar HML-0.6.md para observabilidade financeira e cotação fictícia de tarifa, além de adaptador externo read-only desabilitado por padrão.

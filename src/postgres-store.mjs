@@ -6,6 +6,7 @@ import {simulate,normalizeEvent,transition,resolveEvidenceState} from './financi
 import {reconcile} from './reconciliation.mjs';
 import {reportInput,compareReport,receivables,emptyCounts} from './reports.mjs';
 import {adjustmentInput,adjustmentCheck,adjustmentSummary} from './adjustments.mjs';
+import {monitorSnapshot} from './monitoring.mjs';
 const hash=x=>createHash('sha256').update(JSON.stringify(x)).digest('hex');
 const roles=new Set(['driver','merchant','courier','platform']);
 const row=async(c,sql,args=[])=> (await c.query(sql,args)).rows[0];
@@ -20,10 +21,10 @@ export async function openPostgresStore({password,port=55432}={}){
   const {Pool}=await import('pg');
   const pool=new Pool({host:'127.0.0.1',port,database:'apois_pay_hml',user:'apois_pay_app',password,ssl:false,max:5,connectionTimeoutMillis:5000,idleTimeoutMillis:10000});
   pool.on('error',()=>console.error('Falha de conexão PostgreSQL HML'));
-  const tx=async fn=>{
+  const tx=async(fn,{snapshot=false}={})=>{
     const c=await pool.connect();let broken=false;
     try{
-      await c.query('BEGIN');
+      await c.query(snapshot?'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY':'BEGIN');
       if((await row(c,'SELECT current_database() AS name')).name!=='apois_pay_hml')throw new Error('Banco não autorizado');
       await c.query('SET LOCAL ROLE apois_pay_runtime');
       await c.query('SET LOCAL search_path=apois_pay_hml,pg_catalog');
@@ -57,6 +58,15 @@ export async function openPostgresStore({password,port=55432}={}){
   }
   try{await tx(async c=>{await c.query('SELECT id FROM operations LIMIT 0');await c.query('SELECT adjustment_id FROM simulated_adjustments LIMIT 0');});}catch(e){await pool.end();throw e;}
   return {
+    monitoring(){
+      return tx(async c=>{
+        const groups=(await c.query('SELECT kind,state,count(*) AS n,sum(gross_cents) AS gross,sum(fee_cents) AS fee FROM operations GROUP BY kind,state')).rows;
+        const q=await row(c,'SELECT count(*) AS n,min(o.created_at) AS oldest FROM outbox f JOIN operations o ON o.id=f.operation_id WHERE f.completed_at IS NULL');
+        const reviews=await row(c,"SELECT count(DISTINCT operation_id) AS n FROM settlement_reports WHERE result->'comparison'->>'result' IN ('divergent','manual_review')");
+        const adjusts=await row(c,'SELECT count(*) AS n FROM simulated_adjustments');
+        return monitorSnapshot(groups,q,reviews.n,adjusts.n);
+      },{snapshot:true});
+    },
     recordAdjustment(input){
       const {data,fingerprint}=adjustmentInput(input);
       return tx(async c=>{

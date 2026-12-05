@@ -6,6 +6,7 @@ import {normalizeEvent} from './evidence.mjs';
 export {normalizeEvent} from './evidence.mjs';
 import {reportInput,compareReport,receivables,emptyCounts} from './reports.mjs';
 import {adjustmentInput,adjustmentCheck,adjustmentSummary} from './adjustments.mjs';
+import {monitorSnapshot} from './monitoring.mjs';
 export const transitions=Object.freeze({queued:Object.freeze(['pending']),pending:Object.freeze(['settled','failed','manual_review']),settled:Object.freeze(['manual_review']),failed:Object.freeze(['manual_review']),manual_review:Object.freeze([])});
 export function transition(from,to){
   if(from===to&&Object.hasOwn(transitions,from))return from;
@@ -72,6 +73,20 @@ export function installFinancial(db,{tx,audit,serialize,Conflict,Missing}){
     return adjustmentSummary(r.refunds,r.chargebacks,r.n);
   }
   return {
+    monitoring(){
+      return tx(()=>{
+        const groups=new Map();
+        for(const r of db.prepare('SELECT o.payload,s.state FROM operations o JOIN financial_states s ON s.operation_id=o.id').iterate()){
+          const p=JSON.parse(r.payload),key=p.kind+':'+r.state;
+          const g=groups.get(key)??{kind:p.kind,state:r.state,n:0,gross:0n,fee:0n};
+          g.n++;g.gross+=BigInt(p.totalCents);g.fee+=BigInt(p.feeCents);groups.set(key,g);
+        }
+        const q=db.prepare('SELECT count(*) AS n,min(o.created_at) AS oldest FROM financial_outbox f JOIN operations o ON o.id=f.operation_id WHERE f.done=0').get();
+        const reviews=db.prepare("SELECT count(DISTINCT operation_id) AS n FROM settlement_reports WHERE json_extract(result,'$.comparison.result') IN ('divergent','manual_review')").get().n;
+        const adjusts=db.prepare('SELECT count(*) AS n FROM simulated_adjustments').get().n;
+        return monitorSnapshot(groups.values(),q,reviews,adjusts);
+      });
+    },
     recordAdjustment(input){
       const {data,fingerprint}=adjustmentInput(input);
       return tx(()=>{

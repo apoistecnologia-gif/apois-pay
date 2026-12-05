@@ -8,6 +8,14 @@ async function request(path,options={},token=key){
   if(!response.ok)throw new Error('Falha na consulta');
   return response.json();
 }
+function exactMoney(value){const n=BigInt(value);return 'R$ '+(n/100n).toLocaleString('pt-BR')+','+(n%100n).toString().padStart(2,'0');}
+function renderMonitoring(data){
+  el('monitorKinds').replaceChildren();
+  for(const [kind,b] of Object.entries(data.byKind)){
+    const article=document.createElement('article');const h=document.createElement('h3');h.textContent=kinds[kind];const total=document.createElement('strong');total.textContent=exactMoney(b.grossCents);const small=document.createElement('p');small.textContent=b.count+' operações · tarifa prevista '+exactMoney(b.feeCents);const state=document.createElement('small');state.textContent=b.states.queued+' na fila · '+b.states.failed+' falhas · '+b.states.manual_review+' em revisão';article.append(h,total,small,state);el('monitorKinds').append(article);
+  }
+  el('monitorStatus').textContent='Fila: '+data.queue.pending+' · Revisões de relatório: '+data.reportReviewOperations+' · Ajustes: '+data.adjustmentCount+(data.queue.oldestCreatedAt?' · Mais antiga: '+data.queue.oldestCreatedAt:'');
+}
 function cell(tr,value){const td=document.createElement('td');td.textContent=value;tr.append(td);}
 function render(){
   el('rows').replaceChildren();
@@ -27,15 +35,15 @@ function render(){
 }
 function closeDetail(){detailGeneration++;selected='';reportCursor='';adjustmentCursor='';el('adjustments').replaceChildren();el('adjustmentSummary').textContent='';el('moreAdjustments').disabled=true;el('detail').hidden=true;el('allocations').replaceChildren();el('reports').replaceChildren();}
 function disconnect(message='Não conectado'){
-  const old=key;generation++;key='';items=[];cursor='';el('token').value='';el('otp').value='';el('status').textContent=message;closeDetail();render();
+  const old=key;generation++;key='';items=[];cursor='';el('token').value='';el('otp').value='';el('status').textContent=message;closeDetail();el('monitorKinds').replaceChildren();el('monitorStatus').textContent='Conecte-se para consultar.';render();
   if(old.startsWith('session_'))request('/v1/admin/session',{method:'DELETE'},old).catch(()=>{});
 }
 async function load(after=''){
   const run=++generation;closeDetail();
   try{
-    const data=await request('/v1/overview?after='+encodeURIComponent(after));
+    const [data,monitor]=await Promise.all([request('/v1/overview?after='+encodeURIComponent(after)),request('/v1/monitoring')]);
     if(run!==generation)return;
-    items=data.items;cursor=items.at(-1)?.id??'';el('status').textContent='Conectado · somente leitura';render();
+    renderMonitoring(monitor);items=data.items;cursor=items.at(-1)?.id??'';el('status').textContent='Conectado · somente leitura';render();
   }catch{if(run===generation)disconnect('Não foi possível consultar. Verifique o acesso.');}
 }
 async function connect(){

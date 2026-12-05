@@ -34,3 +34,8 @@ Sem custódia, sem comissão por corrida ou entrega, mensalidades separadas, sem
 - Integração efetiva dos backends, PSP sandbox, MFA distribuído e plano operacional de continuidade permanecem sujeitos às evidências e limites de HML.
 
 - Laboratórios backend adicionados em branches isoladas de Corridas/Entregas e teste cruzado local de API PAY. Rotas ativas e banco real não integrados.
+
+## 0.6
+- Monitoramento agregado, cotação de tarifa PSP fictícia e adaptador Asaas de consulta somente leitura com transporte mockado; não é integração externa homologada.
+
+- E2E com dois bancos de origem SQLite descartáveis, API PAY SQLite/PostgreSQL; nenhum banco dos apps ativo acessado.

@@ -1,4 +1,5 @@
 import {createServer} from 'node:http';
+import {quoteTariff} from './tariffs.mjs';
 import {authenticate,mayKind,mayWrite,verifySignature,secret,exact,operationInput} from './security.mjs';
 import {adminSessions,fixedWindowLimiter} from './admin-security.mjs';
 import {readFileSync} from 'node:fs';
@@ -90,6 +91,11 @@ export function makeServer({store,token,tokens,webhookKey,reportKey,adjustmentKe
       if(m==='GET'&&p.startsWith('/v1/reconciliation/')&&p.split('/').length===4&&p.split('/').at(-1)){
         if(!['admin','auditor'].includes(role))return denied(res);
         return send(res,200,{items:await store.listReports(p.split('/').at(-1),url.searchParams.get('after')??'')});
+      }
+      if(m==='GET'&&p==='/v1/monitoring')return ['admin','auditor'].includes(role)?send(res,200,await store.monitoring()):denied(res);
+      if(m==='POST'&&p==='/v1/tariffs/preview'){
+        const input=await body(req);if(!mayWrite(role)||!mayKind(role,input.operation?.kind))return denied(res);
+        return send(res,200,quoteTariff(input));
       }
       if(m==='POST'&&p==='/v1/simulation/drain')return role==='admin'?send(res,200,{job:await store.drain()}):denied(res);
       if(m==='GET'&&p==='/v1/overview')return ['admin','auditor'].includes(role)?send(res,200,{items:await store.overview(url.searchParams.get('after')??'')}):denied(res);
