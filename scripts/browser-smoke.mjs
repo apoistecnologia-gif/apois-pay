@@ -71,6 +71,11 @@ try{
   assert.ok(await evaluate("document.getElementById('c6Modules').children.length===8&&document.getElementById('c6Controls').hidden&&document.getElementById('c6Metrics').innerText.includes('64')"));
   assert.ok(await evaluate("document.getElementById('c6History').children.length===0&&document.getElementById('c6Subscriptions').children.length===1"));
   assert.ok(await evaluate("document.getElementById('subscriptionManage').hidden&&document.querySelectorAll('#volumeChart progress').length===3"));
+  assert.equal(await evaluate("document.getElementById('feeRows').children.length"),3);
+  await evaluate("document.getElementById('feeCondition').value='0';document.getElementById('feePercent').value='5';document.getElementById('feeAmount').value='50';document.getElementById('feeCompare').click();true");
+  await until(()=>evaluate("document.getElementById('feeResult').textContent.includes('percentual menor')"));
+  await evaluate("document.getElementById('feePanel').scrollIntoView();true");await capture('09-tarifas-documentais');
+
   assert.ok(await evaluate("document.getElementById('c6CatalogRows').children.length===64&&!document.getElementById('auditPanel').hidden&&document.getElementById('providerCards').children.length===4"));
   await evaluate("document.getElementById('navToggle').click();true");assert.ok(await evaluate("document.getElementById('shell').classList.contains('collapsed')&&document.getElementById('navToggle').getAttribute('aria-expanded')==='false'"));
   await evaluate("document.getElementById('navToggle').click();document.querySelector('[data-kind=delivery]').click();true");assert.equal(await evaluate("document.getElementById('rows').children.length"),0);
