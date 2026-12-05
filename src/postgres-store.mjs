@@ -7,6 +7,8 @@ import {reconcile} from './reconciliation.mjs';
 import {reportInput,compareReport,receivables,emptyCounts} from './reports.mjs';
 import {adjustmentInput,adjustmentCheck,adjustmentSummary} from './adjustments.mjs';
 import {monitorSnapshot} from './monitoring.mjs';
+import {ledgerProjection,validateAllocation} from './ledger.mjs';
+import {tariffProfile,profileKey} from './tariff-catalog.mjs';
 const hash=x=>createHash('sha256').update(JSON.stringify(x)).digest('hex');
 const roles=new Set(['driver','merchant','courier','platform']);
 const row=async(c,sql,args=[])=> (await c.query(sql,args)).rows[0];
@@ -56,8 +58,24 @@ export async function openPostgresStore({password,port=55432}={}){
     const r=await row(c,"SELECT COALESCE(SUM(amount_cents) FILTER(WHERE type='refund'),0) AS refunds,COALESCE(SUM(amount_cents) FILTER(WHERE type='chargeback'),0) AS chargebacks,count(*) AS n FROM simulated_adjustments WHERE operation_id=$1",[id]);
     return adjustmentSummary(Number(r.refunds),Number(r.chargebacks),Number(r.n));
   }
-  try{await tx(async c=>{await c.query('SELECT id FROM operations LIMIT 0');await c.query('SELECT adjustment_id FROM simulated_adjustments LIMIT 0');});}catch(e){await pool.end();throw e;}
+  const adjustmentRecords=async(c,id)=>(await c.query('SELECT result FROM simulated_adjustments WHERE operation_id=$1 ORDER BY adjustment_id',[id])).rows.map(r=>r.result);
+  try{await tx(async c=>{await c.query('SELECT id FROM operations LIMIT 0');await c.query('SELECT adjustment_id FROM simulated_adjustments LIMIT 0');await c.query('SELECT id FROM tariff_profiles LIMIT 0');});}catch(e){await pool.end();throw e;}
   return {
+    ledger(id){return tx(async c=>{const r=await operationRow(c,id);return ledgerProjection(await serialize(c,r),stateOut(r),await adjustmentRecords(c,r.id));},{snapshot:true});},
+    registerTariff(input){
+      const profile=tariffProfile(input);
+      return tx(async c=>{
+        await lock(c,'tariff:'+profile.id);
+        const old=await row(c,'SELECT profile,created_at FROM tariff_profiles WHERE id=$1 AND version=$2',[profile.id,profile.version]);
+        if(old){if(hash(tariffProfile(old.profile))!==hash(profile))throw new Conflict('Versão imutável');return {...profile,createdAt:iso(old.created_at),replayed:true};}
+        const max=await row(c,'SELECT COALESCE(max(version),0) AS n FROM tariff_profiles WHERE id=$1',[profile.id]);
+        if(profile.version!==Number(max.n)+1)throw new Conflict('Versão deve ser sequencial');
+        const inserted=await row(c,'INSERT INTO tariff_profiles(id,version,profile) VALUES($1,$2,$3::jsonb) RETURNING created_at',[profile.id,profile.version,JSON.stringify(profile)]);
+        await audit(c,'tariff.profile_registered',profile.id);return {...profile,createdAt:iso(inserted.created_at),replayed:false};
+      });
+    },
+    getTariff(id,version){const k=profileKey(id,version);return tx(async c=>{const r=await row(c,'SELECT profile,created_at FROM tariff_profiles WHERE id=$1 AND version=$2',k);if(!r)throw new Missing('Perfil não encontrado');return {...r.profile,createdAt:iso(r.created_at)};});},
+    listTariffs(id,after=0){identifier(id);if(!Number.isSafeInteger(after)||after<0||after>1000000)fail('Cursor inválido');return tx(async c=>(await c.query('SELECT profile,created_at FROM tariff_profiles WHERE id=$1 AND version>$2 ORDER BY version LIMIT 100',[id,after])).rows.map(r=>({...r.profile,createdAt:iso(r.created_at)})));},
     monitoring(){
       return tx(async c=>{
         const groups=(await c.query('SELECT kind,state,count(*) AS n,sum(gross_cents) AS gross,sum(fee_cents) AS fee FROM operations GROUP BY kind,state')).rows;
@@ -74,7 +92,8 @@ export async function openPostgresStore({password,port=55432}={}){
         const old=await row(c,'SELECT * FROM simulated_adjustments WHERE adjustment_id=$1',[data.adjustmentId]);
         if(old){if(old.fingerprint!==fingerprint)throw new Conflict('Ajuste reutilizado com outros dados');return {...old.result,replayed:true};}
         const r=await row(c,'SELECT * FROM operations WHERE reference=$1 FOR UPDATE',[data.operationReference]);if(!r)throw new Missing('Operação não encontrada');
-        adjustmentCheck(await serialize(c,r),stateOut(r),await adjustments(c,r.id),data,Conflict);
+        const op=await serialize(c,r);adjustmentCheck(op,stateOut(r),await adjustments(c,r.id),data,Conflict);
+        validateAllocation(op,stateOut(r),await adjustmentRecords(c,r.id),data,Conflict);
         const result={...data,operationId:r.id,state:'manual_review',mode:'simulation_only',custody:false,replayed:false};
         await c.query('INSERT INTO simulated_adjustments(adjustment_id,operation_id,type,amount_cents,fingerprint,result) VALUES($1,$2,$3,$4,$5,$6::jsonb)',[data.adjustmentId,r.id,data.type,data.amountCents,fingerprint,JSON.stringify(result)]);
         await setState(c,r,'manual_review');

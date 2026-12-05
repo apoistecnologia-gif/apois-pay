@@ -113,3 +113,22 @@ test('PostgreSQL real: monitoramento agregado por modalidade e fila', {skip:!ena
   assert.equal(after.queue.pending,before.queue.pending+1);assert.equal(after.custody,false);
  }finally{await s.close();}
 });
+
+test('PostgreSQL real: catálogo imutável e ajustes por recebedor concorrentes', {skip:!enabled},async()=>{
+ const s=await openPostgresStore({password:process.env.APOIS_PAY_HML_APP_PASSWORD});
+ try{
+  const p={id:'hml-pg-profile',version:1,kind:'delivery',fixedCents:3,basisPoints:100,payerRole:'merchant'};
+  const results=await Promise.all([s.registerTariff(p),s.registerTariff(p)]);assert.equal(results.filter(x=>!x.replayed).length,1);
+  await assert.rejects(s.registerTariff({...p,fixedCents:9}),Conflict);
+  await s.registerTariff({...p,version:2});assert.equal((await s.listTariffs(p.id)).length,2);
+  await s.register({id:'pg-ledger-merchant',role:'merchant'});await s.register({id:'pg-ledger-courier',role:'courier'});
+  const op=(await s.create({reference:'pg-ledger-order',kind:'delivery',totalCents:1000,feeCents:0,feePayerId:'pg-ledger-merchant',recipients:[{id:'pg-ledger-merchant',role:'merchant',grossCents:700},{id:'pg-ledger-courier',role:'courier',grossCents:300}]},'pg-ledger-key')).operation;
+  for(let i=0;i<10&&(await s.getFinancial(op.id)).state==='queued';i++)await s.drain();
+  await s.ingest({eventId:'pg-ledger-settled',evidence:{...simulate(op),status:'settled',allocations:op.allocations.map(a=>({recipientId:a.recipientId,netCents:a.netCents}))}});
+  const a={adjustmentId:'pg-ledger-adjust-1',operationReference:op.reference,providerReference:'sim-'+op.id,type:'refund',amountCents:200,currency:'BRL',allocations:[{recipientId:'pg-ledger-courier',amountCents:200}]};
+  const outcomes=await Promise.allSettled([s.recordAdjustment(a),s.recordAdjustment({...a,adjustmentId:'pg-ledger-adjust-2'})]);
+  assert.equal(outcomes.filter(x=>x.status==='fulfilled').length,1);
+  assert.ok(outcomes.find(x=>x.status==='rejected').reason instanceof Conflict);
+  const l=await s.ledger(op.id);assert.equal(l.items[1].unadjustedGrossCents,100);assert.equal(l.refundCents,200);
+ }finally{await s.close();}
+});

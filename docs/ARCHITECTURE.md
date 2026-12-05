@@ -35,3 +35,6 @@ Consultar HML-0.5.md para eventos independentes de ajuste, proteção de princip
 
 ## Extensão 0.6
 Consultar HML-0.6.md para observabilidade financeira e cotação fictícia de tarifa, além de adaptador externo read-only desabilitado por padrão.
+
+## Extensão 0.7
+Ver HML-0.7.md: livro de registros derivado, ajustes por recebedor, catálogo de tarifas imutável, worker simulado local e exportação.

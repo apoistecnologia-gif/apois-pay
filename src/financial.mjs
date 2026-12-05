@@ -7,6 +7,8 @@ export {normalizeEvent} from './evidence.mjs';
 import {reportInput,compareReport,receivables,emptyCounts} from './reports.mjs';
 import {adjustmentInput,adjustmentCheck,adjustmentSummary} from './adjustments.mjs';
 import {monitorSnapshot} from './monitoring.mjs';
+import {ledgerProjection,validateAllocation} from './ledger.mjs';
+import {tariffProfile,profileKey} from './tariff-catalog.mjs';
 export const transitions=Object.freeze({queued:Object.freeze(['pending']),pending:Object.freeze(['settled','failed','manual_review']),settled:Object.freeze(['manual_review']),failed:Object.freeze(['manual_review']),manual_review:Object.freeze([])});
 export function transition(from,to){
   if(from===to&&Object.hasOwn(transitions,from))return from;
@@ -43,6 +45,10 @@ export function installFinancial(db,{tx,audit,serialize,Conflict,Missing}){
     CREATE TRIGGER IF NOT EXISTS adjustment_no_delete BEFORE DELETE ON simulated_adjustments BEGIN SELECT RAISE(ABORT,'adjustment append only'); END;
     CREATE TRIGGER IF NOT EXISTS events_no_update BEFORE UPDATE ON financial_events BEGIN SELECT RAISE(ABORT,'event append only'); END;
     CREATE TRIGGER IF NOT EXISTS events_no_delete BEFORE DELETE ON financial_events BEGIN SELECT RAISE(ABORT,'event append only'); END;
+    CREATE TABLE IF NOT EXISTS tariff_profiles(
+      id TEXT NOT NULL, version INTEGER NOT NULL CHECK(version BETWEEN 1 AND 1000000), profile TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY(id,version));
+    CREATE TRIGGER IF NOT EXISTS tariff_no_update BEFORE UPDATE ON tariff_profiles BEGIN SELECT RAISE(ABORT,'tariff append only'); END;
+    CREATE TRIGGER IF NOT EXISTS tariff_no_delete BEFORE DELETE ON tariff_profiles BEGIN SELECT RAISE(ABORT,'tariff append only'); END;
   `);
   const now=()=>new Date().toISOString();
   const state=id=>db.prepare('SELECT * FROM financial_states WHERE operation_id=?').get(id);
@@ -72,7 +78,28 @@ export function installFinancial(db,{tx,audit,serialize,Conflict,Missing}){
     const r=db.prepare("SELECT COALESCE(SUM(CASE WHEN type='refund' THEN amount_cents ELSE 0 END),0) AS refunds,COALESCE(SUM(CASE WHEN type='chargeback' THEN amount_cents ELSE 0 END),0) AS chargebacks,count(*) AS n FROM simulated_adjustments WHERE operation_id=?").get(id);
     return adjustmentSummary(r.refunds,r.chargebacks,r.n);
   }
+  const adjustmentRecords=id=>db.prepare('SELECT result FROM simulated_adjustments WHERE operation_id=? ORDER BY adjustment_id').all(id).map(r=>JSON.parse(r.result));
   return {
+    ledger(id){return tx(()=>ledgerProjection(operation(id),getFinancial(id),adjustmentRecords(id)));},
+    registerTariff(input){
+      const profile=tariffProfile(input);
+      return tx(()=>{
+        const old=db.prepare('SELECT profile,created_at FROM tariff_profiles WHERE id=? AND version=?').get(profile.id,profile.version);
+        if(old){if(JSON.stringify(JSON.parse(old.profile))!==JSON.stringify(profile))throw new Conflict('Versão imutável');return {...profile,createdAt:old.created_at,replayed:true};}
+        const max=db.prepare('SELECT COALESCE(max(version),0) AS n FROM tariff_profiles WHERE id=?').get(profile.id).n;
+        if(profile.version!==max+1)throw new Conflict('Versão deve ser sequencial');
+        const createdAt=now();db.prepare('INSERT INTO tariff_profiles VALUES(?,?,?,?)').run(profile.id,profile.version,JSON.stringify(profile),createdAt);
+        audit('tariff.profile_registered',profile.id);return {...profile,createdAt,replayed:false};
+      });
+    },
+    getTariff(id,version){
+      const k=profileKey(id,version),row=db.prepare('SELECT profile,created_at FROM tariff_profiles WHERE id=? AND version=?').get(...k);
+      if(!row)throw new Missing('Perfil não encontrado');return {...JSON.parse(row.profile),createdAt:row.created_at};
+    },
+    listTariffs(id,after=0){
+      identifier(id);if(!Number.isSafeInteger(after)||after<0||after>1000000)fail('Cursor inválido');
+      return db.prepare('SELECT profile,created_at FROM tariff_profiles WHERE id=? AND version>? ORDER BY version LIMIT 100').all(id,after).map(r=>({...JSON.parse(r.profile),createdAt:r.created_at}));
+    },
     monitoring(){
       return tx(()=>{
         const groups=new Map();
@@ -95,6 +122,7 @@ export function installFinancial(db,{tx,audit,serialize,Conflict,Missing}){
         const row=byRef(data.operationReference);if(!row)throw new Missing('Operação não encontrada');
         const op=serialize(row),financial=getFinancial(op.id);
         adjustmentCheck(op,financial,adjustments(op.id),data,Conflict);
+        validateAllocation(op,financial,adjustmentRecords(op.id),data,Conflict);
         setState(op.id,'manual_review');
         const result={...data,operationId:op.id,state:'manual_review',mode:'simulation_only',custody:false,replayed:false};
         db.prepare('INSERT INTO simulated_adjustments VALUES(?,?,?,?,?,?,?)').run(data.adjustmentId,op.id,data.type,data.amountCents,fingerprint,JSON.stringify(result),now());

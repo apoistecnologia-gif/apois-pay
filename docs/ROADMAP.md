@@ -41,3 +41,7 @@ Sem custódia, sem comissão por corrida ou entrega, mensalidades separadas, sem
 - E2E com dois bancos de origem SQLite descartáveis, API PAY SQLite/PostgreSQL; nenhum banco dos apps ativo acessado.
 
 - Smoke do painel em navegador Chromium real desktop/mobile, sem deploy; consultar resultado do HEAD.
+
+## 0.7
+- Projeção por operação/recebedor, ajustes explícitos limitados, perfis de tarifa fictícios versionados, CSV individual, worker simulado opcional com retentativa.
+- Pendências: PSP sandbox autenticado, tarifas comerciais, regras de estorno do PSP, contabilidade e segurança definitiva, integração real dos apps em ambiente segregado.

@@ -33,7 +33,7 @@ function render(){
   el('review').textContent=key?String(items.filter(x=>x.state==='manual_review').length):'—';
   el('next').disabled=!key||items.length!==100;
 }
-function closeDetail(){detailGeneration++;selected='';reportCursor='';adjustmentCursor='';el('adjustments').replaceChildren();el('adjustmentSummary').textContent='';el('moreAdjustments').disabled=true;el('detail').hidden=true;el('allocations').replaceChildren();el('reports').replaceChildren();}
+function closeDetail(){el('ledgerRows').replaceChildren();el('ledgerSummary').textContent='';el('exportLedger').disabled=true;detailGeneration++;selected='';reportCursor='';adjustmentCursor='';el('adjustments').replaceChildren();el('adjustmentSummary').textContent='';el('moreAdjustments').disabled=true;el('detail').hidden=true;el('allocations').replaceChildren();el('reports').replaceChildren();}
 function disconnect(message='Não conectado'){
   const old=key;generation++;key='';items=[];cursor='';el('token').value='';el('otp').value='';el('status').textContent=message;closeDetail();el('monitorKinds').replaceChildren();el('monitorStatus').textContent='Conecte-se para consultar.';render();
   if(old.startsWith('session_'))request('/v1/admin/session',{method:'DELETE'},old).catch(()=>{});
@@ -74,6 +74,13 @@ async function listAdjustments(id,run,after=''){
   for(const a of data.items){const li=document.createElement('li');li.textContent=(a.type==='refund'?'Estorno':'Chargeback')+' · '+money(a.amountCents)+' · '+a.adjustmentId+' · '+a.createdAt;el('adjustments').append(li);}
   adjustmentCursor=data.items.at(-1)?.adjustmentId??'';el('moreAdjustments').disabled=data.items.length!==100;
 }
+async function loadLedger(id,run){
+  const data=await request('/v1/ledger/'+encodeURIComponent(id));
+  if(run!==detailGeneration)return;
+  el('ledgerSummary').textContent=data.allocationComplete?'Distribuição registrada · sem saldo disponível':'Ajustes sem distribuição: '+money(data.unallocatedCents)+' · revisão obrigatória';
+  for(const a of data.items){const tr=document.createElement('tr');for(const v of [a.recipientId,money(a.refundCents),money(a.chargebackCents),a.unadjustedGrossCents===null?'Indeterminado':money(a.unadjustedGrossCents)])cell(tr,v);el('ledgerRows').append(tr);}
+  el('exportLedger').disabled=false;
+}
 async function details(id){
   closeDetail();selected=id;const run=++detailGeneration;el('detail').hidden=false;el('detailStatus').textContent='Consultando…';el('moreReports').disabled=true;
   try{
@@ -82,7 +89,7 @@ async function details(id){
     el('detailTitle').textContent='Recebíveis previstos · '+data.reference;
     el('detailStatus').textContent=(labels[data.reconciliation]??data.reconciliation)+' · '+data.reportCount+' relatório(s) · sem custódia';
     for(const a of data.items){const tr=document.createElement('tr');for(const v of [a.recipientId,money(a.grossCents),money(a.feeCents),money(a.netCents)])cell(tr,v);el('allocations').append(tr);}
-    await Promise.all([listReports(id,run),listAdjustments(id,run)]);
+    await Promise.all([listReports(id,run),listAdjustments(id,run),loadLedger(id,run)]);
   }catch{if(run===detailGeneration)el('detailStatus').textContent='Não foi possível consultar os detalhes.';}
 }
 el('connect').addEventListener('click',connect);
@@ -95,3 +102,13 @@ el('moreReports').addEventListener('click',()=>{const id=selected,run=detailGene
 render();
 
 el('moreAdjustments').addEventListener('click',()=>{const id=selected,run=detailGeneration;el('moreAdjustments').disabled=true;listAdjustments(id,run,adjustmentCursor).catch(()=>{if(run===detailGeneration)el('detailStatus').textContent='Falha ao consultar ajustes.';});});
+
+el('exportLedger').addEventListener('click',async()=>{
+  const id=selected,run=detailGeneration;
+  try{
+    const res=await fetch('/v1/ledger/'+encodeURIComponent(id)+'?format=csv',{headers:{Authorization:'Bearer '+key},cache:'no-store',redirect:'error'});
+    if(!res.ok)throw new Error('Exportação recusada');
+    const blob=await res.blob();if(run!==detailGeneration)return;
+    const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='apois-pay-hml-ledger.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+  }catch{if(run===detailGeneration)el('detailStatus').textContent='Falha na exportação.';}
+});

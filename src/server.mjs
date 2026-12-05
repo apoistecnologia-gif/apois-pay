@@ -1,5 +1,8 @@
 import {createServer} from 'node:http';
 import {quoteTariff} from './tariffs.mjs';
+import {quoteProfile} from './tariff-catalog.mjs';
+import {ledgerCsv} from './ledger.mjs';
+import {createSimulatorWorker} from './simulator-worker.mjs';
 import {authenticate,mayKind,mayWrite,verifySignature,secret,exact,operationInput} from './security.mjs';
 import {adminSessions,fixedWindowLimiter} from './admin-security.mjs';
 import {readFileSync} from 'node:fs';
@@ -24,7 +27,7 @@ function parse(raw){
   return data;
 }
 async function body(req){return parse(await rawBody(req));}
-export function makeServer({store,token,tokens,webhookKey,reportKey,adjustmentKey,adminTotpSecret,rateLimit=600,loginLimit=5}){
+export function makeServer({store,token,tokens,webhookKey,reportKey,adjustmentKey,adminTotpSecret,worker,rateLimit=600,loginLimit=5}){
   const auth=authenticate(tokens??{admin:token});
   if(webhookKey){secret(webhookKey);if(Object.values(tokens??{admin:token}).includes(webhookKey))throw new Error('Segredo webhook deve ser distinto');}
   if(reportKey){secret(reportKey);if([webhookKey,...Object.values(tokens??{admin:token})].includes(reportKey))throw new Error('Segredo de relatório deve ser distinto');}
@@ -92,7 +95,29 @@ export function makeServer({store,token,tokens,webhookKey,reportKey,adjustmentKe
         if(!['admin','auditor'].includes(role))return denied(res);
         return send(res,200,{items:await store.listReports(p.split('/').at(-1),url.searchParams.get('after')??'')});
       }
-      if(m==='GET'&&p==='/v1/monitoring')return ['admin','auditor'].includes(role)?send(res,200,await store.monitoring()):denied(res);
+      if(m==='GET'&&p==='/v1/monitoring')return ['admin','auditor'].includes(role)?send(res,200,{...await store.monitoring(),worker:worker?.status()??{enabled:false,mode:'simulation_only'}}):denied(res);
+      if(m==='GET'&&/^\/v1\/ledger\/[^/]+$/.test(p)){
+        if(!['admin','auditor'].includes(role))return denied(res);
+        const ledger=await store.ledger(p.split('/').at(-1));
+        if(url.searchParams.get('format')==='csv'){
+          res.writeHead(200,{'Content-Type':'text/csv; charset=utf-8','Content-Disposition':'attachment; filename="apois-pay-hml-ledger.csv"','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});
+          return res.end(ledgerCsv(ledger));
+        }
+        return send(res,200,ledger);
+      }
+      if(m==='POST'&&p==='/v1/tariff-profiles'){
+        if(role!=='admin')return denied(res);
+        const profile=await store.registerTariff(await body(req));return send(res,profile.replayed?200:201,profile);
+      }
+      if(m==='GET'&&/^\/v1\/tariff-profiles\/[^/]+$/.test(p)){
+        if(!['admin','auditor'].includes(role))return denied(res);
+        return send(res,200,{items:await store.listTariffs(p.split('/').at(-1),Number(url.searchParams.get('after')??0))});
+      }
+      if(m==='POST'&&p==='/v1/tariffs/quote-profile'){
+        const input=await body(req);exact(input,['operation','id','version']);
+        if(!mayWrite(role)||!mayKind(role,input.operation?.kind))return denied(res);
+        return send(res,200,quoteProfile(input.operation,await store.getTariff(input.id,input.version)));
+      }
       if(m==='POST'&&p==='/v1/tariffs/preview'){
         const input=await body(req);if(!mayWrite(role)||!mayKind(role,input.operation?.kind))return denied(res);
         return send(res,200,quoteTariff(input));
@@ -132,7 +157,8 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
   const port=Number(process.env.PORT||3215);
   if(!Number.isInteger(port)||port<1||port>65535)throw new Error('Porta inválida');
   const tokens=Object.fromEntries(Object.entries({admin:token,rides:process.env.APOIS_PAY_RIDES_TOKEN,deliveries:process.env.APOIS_PAY_DELIVERIES_TOKEN,billing:process.env.APOIS_PAY_BILLING_TOKEN,auditor:process.env.APOIS_PAY_AUDITOR_TOKEN}).filter(([,v])=>v));
-  const server=makeServer({store,tokens,webhookKey:process.env.APOIS_PAY_SIMULATOR_WEBHOOK_KEY,reportKey:process.env.APOIS_PAY_SIMULATOR_REPORT_KEY,adjustmentKey:process.env.APOIS_PAY_SIMULATOR_ADJUSTMENT_KEY,adminTotpSecret:process.env.APOIS_PAY_ADMIN_TOTP_HEX});
-  server.listen(port,'127.0.0.1',()=>console.log('APOIS PAY local, somente simulação, porta '+port));
-  for(const signal of ['SIGINT','SIGTERM'])process.once(signal,()=>server.close(async()=>{await store.close();process.exit(0);}));
+  const worker=process.env.APOIS_PAY_SIMULATOR_WORKER==='true'?createSimulatorWorker({store,onFailure:()=>console.error('Falha no simulador; nova tentativa programada')}):undefined;
+  const server=makeServer({store,tokens,worker,webhookKey:process.env.APOIS_PAY_SIMULATOR_WEBHOOK_KEY,reportKey:process.env.APOIS_PAY_SIMULATOR_REPORT_KEY,adjustmentKey:process.env.APOIS_PAY_SIMULATOR_ADJUSTMENT_KEY,adminTotpSecret:process.env.APOIS_PAY_ADMIN_TOTP_HEX});
+  server.listen(port,'127.0.0.1',()=>{worker?.start();console.log('APOIS PAY local, somente simulação, porta '+port);});
+  for(const signal of ['SIGINT','SIGTERM'])process.once(signal,()=>server.close(async()=>{await worker?.stop();await store.close();process.exit(0);}));
 }
