@@ -1,0 +1,19 @@
+# Portão de integração operacional — HML RC1
+**Estado:** laboratório local, produção e PSP externos bloqueados. Nenhum deploy autorizado nesta rodada.
+
+## Contratos comprováveis no laboratório
+- Corridas: snapshot de corrida finalizada, Pix, motorista atribuído, tarifa em centavos no servidor, nenhum identificador de pagamento externo. Sem comissão da plataforma.
+- Entregas: pedido e delivery_job entregues e vinculados, Pix, valor total e remuneração do entregador no servidor. Sem comissão da plataforma.
+- GET somente leitura vinculado à titularidade e snapshot; POST idempotente, sem cobrança ou liquidação. Mensalidades independentes.
+- JWT RSA de laboratório com chave pública fixa, emissor e audiência explícitos, sujeito sintético e expiração; token de serviço distinto por modalidade. Não é JWT real de Supabase.
+
+## Condições para piloto segregado
+1. Criar ou identificar bancos e projetos de HML exclusivos e autorizados, sem replicar dados pessoais de produção. Confirmar schemas reais, RLS e permissões; construir loaders de leitura com titularidade e vínculo comprovados no servidor. Não aceitar IDs/valores de cliente como fonte de verdade.
+2. Validar identidade com o emissor oficial do ambiente segregado, chave e algoritmo aprovados, emissor/audiência, expiração e usuário ativo/revogação. Mapear UUID real de HML para referência interna sem permitir colisão ou acesso cruzado. Não usar o verificador sintético como autenticação real.
+3. Definir transporte privado autenticado e TLS, DNS/allowlist, rotação de segredo, timeouts e limites. A API atual aceita apenas loopback; não abrir host/porta por conveniência. Separar tokens de serviço e credenciais de operador.
+4. Definir com produto o ciclo de pagamento: os gateways atuais só calculam pós-conclusão. Entregas possui cobrança anterior à entrega; Corridas tem endpoints de provedores aposentados. Não reativar rotas aposentadas, não marcar pedido pago por mock e não substituir fluxo ativo.
+5. Validar instituição/PSP, repasses diretos, titularidade, tarifas, condições contratuais, webhook, conciliação e tratamento de divergências com evidência autenticada; não assumir custódia de recursos de parceiros. Aguardar autorização/credenciais sandbox e documentação confirmada.
+6. Homologar com dados sintéticos em ambiente isolado: expiração, revogação, acesso cruzado, idempotência, falhas e recuperação, reprocessamento, conservação, segregação, observabilidade sem PII/segredos e rollback. Revisão independente de segurança e aprovação expressa antes de produção.
+
+## Evidências exigidas
+HEADs/branches e CI dos três repositórios, prova de segregação dos ambientes, documentação de contratos e matriz de testes, resultados reais sanitizados. Mocks não preenchem formulário oficial do C6. Bloquear qualquer operação real até todos os requisitos correspondentes serem verificados. Nenhuma contratação ou alteração em main.
