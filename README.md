@@ -28,3 +28,5 @@ Calcular divisões de pagamentos em centavos, gerenciar recebedores, conciliar t
 Núcleo de homologação local 0.7: SQLite/PostgreSQL, estados simulados, webhooks, recebíveis previstos, conciliação por relatórios simulados e painel administrativo. Consulte docs/HML-0.7.md e docs/HML-0.6.md e docs/HML-0.5.md e docs/HML-0.4.md e o CI do HEAD. Nenhuma transação real é processada por este repositório. As condições de liquidação, tarifas e integrações dependem de validação com as instituições parceiras.
 
 Código de uso interno da APOIS. Todos os direitos reservados.
+
+Versão 0.8: ver [HML-0.8](docs/HML-0.8.md) para cadastro financeiro fictício, central de revisão e relatórios consolidados.

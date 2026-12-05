@@ -9,6 +9,8 @@ import {adjustmentInput,adjustmentCheck,adjustmentSummary} from './adjustments.m
 import {monitorSnapshot} from './monitoring.mjs';
 import {ledgerProjection,validateAllocation} from './ledger.mjs';
 import {tariffProfile,profileKey} from './tariff-catalog.mjs';
+import {financialProfile,checkProfileTransition,profileView} from './recipient-finance.mjs';
+import {reviewInput,reviewView} from './review-center.mjs';
 export const transitions=Object.freeze({queued:Object.freeze(['pending']),pending:Object.freeze(['settled','failed','manual_review']),settled:Object.freeze(['manual_review']),failed:Object.freeze(['manual_review']),manual_review:Object.freeze([])});
 export function transition(from,to){
   if(from===to&&Object.hasOwn(transitions,from))return from;
@@ -18,7 +20,7 @@ export function transition(from,to){
 export function simulate(operation){
   return {provider:'simulator',providerReference:'sim-'+operation.id,operationReference:operation.reference,status:'pending',currency:'BRL',grossCents:operation.totalCents,feeCents:operation.feeCents,allocations:[]};
 }
-export function installFinancial(db,{tx,audit,serialize,Conflict,Missing}){
+export function installFinancial(db,{tx,audit,serialize,Conflict,Missing,requireFinancialProfile=false}){
   db.exec(`
     CREATE TABLE IF NOT EXISTS financial_states(
       operation_id TEXT PRIMARY KEY REFERENCES operations(id),
@@ -49,6 +51,17 @@ export function installFinancial(db,{tx,audit,serialize,Conflict,Missing}){
       id TEXT NOT NULL, version INTEGER NOT NULL CHECK(version BETWEEN 1 AND 1000000), profile TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY(id,version));
     CREATE TRIGGER IF NOT EXISTS tariff_no_update BEFORE UPDATE ON tariff_profiles BEGIN SELECT RAISE(ABORT,'tariff append only'); END;
     CREATE TRIGGER IF NOT EXISTS tariff_no_delete BEFORE DELETE ON tariff_profiles BEGIN SELECT RAISE(ABORT,'tariff append only'); END;
+    CREATE TABLE IF NOT EXISTS recipient_finance_profiles(
+      recipient_id TEXT NOT NULL REFERENCES recipients(id), version INTEGER NOT NULL CHECK(version BETWEEN 1 AND 1000000),
+      status TEXT NOT NULL CHECK(status IN ('pending','approved','suspended')), reason TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY(recipient_id,version));
+    CREATE TRIGGER IF NOT EXISTS recipient_profile_no_update BEFORE UPDATE ON recipient_finance_profiles BEGIN SELECT RAISE(ABORT,'profile append only'); END;
+    CREATE TRIGGER IF NOT EXISTS recipient_profile_no_delete BEFORE DELETE ON recipient_finance_profiles BEGIN SELECT RAISE(ABORT,'profile append only'); END;
+    CREATE TABLE IF NOT EXISTS review_actions(
+      seq INTEGER PRIMARY KEY AUTOINCREMENT, review_id TEXT NOT NULL UNIQUE, operation_id TEXT NOT NULL REFERENCES financial_states(operation_id),
+      action TEXT NOT NULL CHECK(action IN ('acknowledged','escalated')), reason TEXT NOT NULL, created_at TEXT NOT NULL);
+    CREATE INDEX IF NOT EXISTS review_actions_op ON review_actions(operation_id,seq);
+    CREATE TRIGGER IF NOT EXISTS review_no_update BEFORE UPDATE ON review_actions BEGIN SELECT RAISE(ABORT,'review append only'); END;
+    CREATE TRIGGER IF NOT EXISTS review_no_delete BEFORE DELETE ON review_actions BEGIN SELECT RAISE(ABORT,'review append only'); END;
   `);
   const now=()=>new Date().toISOString();
   const state=id=>db.prepare('SELECT * FROM financial_states WHERE operation_id=?').get(id);
@@ -79,7 +92,49 @@ export function installFinancial(db,{tx,audit,serialize,Conflict,Missing}){
     return adjustmentSummary(r.refunds,r.chargebacks,r.n);
   }
   const adjustmentRecords=id=>db.prepare('SELECT result FROM simulated_adjustments WHERE operation_id=? ORDER BY adjustment_id').all(id).map(r=>JSON.parse(r.result));
+  const currentProfile=id=>db.prepare('SELECT version,status,reason,created_at FROM recipient_finance_profiles WHERE recipient_id=? ORDER BY version DESC LIMIT 1').get(id);
+  const recipientRow=id=>{identifier(id);const r=db.prepare('SELECT * FROM recipients WHERE id=?').get(id);if(!r)throw new Missing('Recebedor não encontrado');return r;};
+  const profileOut=p=>p?{version:p.version,status:p.status,reason:p.reason,createdAt:p.created_at}:null;
+  const reviewOut=r=>r?{reviewId:r.review_id,operationId:r.operation_id,action:r.action,reason:r.reason,createdAt:r.created_at}:null;
+  const reviewFor=(op,financial)=>{
+    const c=counts(op.id),last=db.prepare('SELECT * FROM review_actions WHERE operation_id=? ORDER BY seq DESC LIMIT 1').get(op.id);
+    return reviewView(op,financial,c.divergent||c.manual_review,c.matched,reviewOut(last));
+  };
   return {
+    getRecipientFinance(id){return tx(()=>profileView(recipientRow(id),profileOut(currentProfile(id)),requireFinancialProfile));},
+    listRecipientFinance(after=''){
+      if(after!=='')identifier(after,'cursor');
+      return tx(()=>db.prepare('SELECT * FROM recipients WHERE id>? ORDER BY id LIMIT 100').all(after).map(r=>profileView(r,profileOut(currentProfile(r.id)),requireFinancialProfile)));
+    },
+    registerRecipientFinance(input){
+      const p=financialProfile(input);
+      return tx(()=>{
+        const r=recipientRow(p.recipientId),old=db.prepare('SELECT * FROM recipient_finance_profiles WHERE recipient_id=? AND version=?').get(p.recipientId,p.version);
+        if(old){if(old.status!==p.status||old.reason!==p.reason)throw new Conflict('Versão imutável');return {...p,createdAt:old.created_at,replayed:true};}
+        if(p.status==='approved'&&!r.active)throw new Conflict('Recebedor inativo');
+        checkProfileTransition(currentProfile(p.recipientId),p,Conflict);
+        const createdAt=now();db.prepare('INSERT INTO recipient_finance_profiles VALUES(?,?,?,?,?)').run(p.recipientId,p.version,p.status,p.reason,createdAt);
+        audit('recipient.finance_'+p.status,p.recipientId);return {...p,createdAt,replayed:false};
+      });
+    },
+    listReviewCases(after=''){
+      if(after!=='')identifier(after,'cursor');
+      return tx(()=>db.prepare("SELECT o.* FROM operations o JOIN financial_states s ON s.operation_id=o.id WHERE o.id>? AND (s.state IN ('failed','manual_review') OR EXISTS(SELECT 1 FROM settlement_reports r WHERE r.operation_id=o.id AND json_extract(r.result,'$.comparison.result') IN ('divergent','manual_review'))) ORDER BY o.id LIMIT 100").all(after).map(r=>reviewFor(serialize(r),getFinancial(r.id))));
+    },
+    recordReview(id,input){
+      const data=reviewInput(input);
+      return tx(()=>{
+        const old=db.prepare('SELECT * FROM review_actions WHERE review_id=?').get(data.reviewId);
+        if(old){if(old.operation_id!==id||old.action!==data.action||old.reason!==data.reason)throw new Conflict('Revisão reutilizada');return {...reviewOut(old),replayed:true};}
+        const item=reviewFor(operation(id),getFinancial(id));if(!item.reasons.length)throw new Conflict('Operação sem revisão pendente');
+        const createdAt=now();db.prepare('INSERT INTO review_actions(review_id,operation_id,action,reason,created_at) VALUES(?,?,?,?,?)').run(data.reviewId,id,data.action,data.reason,createdAt);
+        audit('review.'+data.action,id);return {...data,operationId:id,createdAt,replayed:false};
+      });
+    },
+    listReviewActions(id,after=0){
+      if(!Number.isSafeInteger(after)||after<0)fail('Cursor inválido');
+      return tx(()=>{getFinancial(id);return db.prepare('SELECT * FROM review_actions WHERE operation_id=? AND seq>? ORDER BY seq LIMIT 100').all(id,after).map(r=>({...reviewOut(r),seq:r.seq}));});
+    },
     ledger(id){return tx(()=>ledgerProjection(operation(id),getFinancial(id),adjustmentRecords(id)));},
     registerTariff(input){
       const profile=tariffProfile(input);
@@ -111,7 +166,12 @@ export function installFinancial(db,{tx,audit,serialize,Conflict,Missing}){
         const q=db.prepare('SELECT count(*) AS n,min(o.created_at) AS oldest FROM financial_outbox f JOIN operations o ON o.id=f.operation_id WHERE f.done=0').get();
         const reviews=db.prepare("SELECT count(DISTINCT operation_id) AS n FROM settlement_reports WHERE json_extract(result,'$.comparison.result') IN ('divergent','manual_review')").get().n;
         const adjusts=db.prepare('SELECT count(*) AS n FROM simulated_adjustments').get().n;
-        return monitorSnapshot(groups.values(),q,reviews,adjusts);
+        const adjustmentGroups=new Map();
+        for(const r of db.prepare('SELECT a.type,a.amount_cents,o.payload FROM simulated_adjustments a JOIN operations o ON o.id=a.operation_id').iterate()){
+          const kind=JSON.parse(r.payload).kind,key=kind+':'+r.type,g=adjustmentGroups.get(key)??{kind,type:r.type,amount:0n};
+          g.amount+=BigInt(r.amount_cents);adjustmentGroups.set(key,g);
+        }
+        return monitorSnapshot(groups.values(),q,reviews,adjusts,adjustmentGroups.values());
       });
     },
     recordAdjustment(input){

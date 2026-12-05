@@ -9,6 +9,8 @@ import {adjustmentInput,adjustmentCheck,adjustmentSummary} from './adjustments.m
 import {monitorSnapshot} from './monitoring.mjs';
 import {ledgerProjection,validateAllocation} from './ledger.mjs';
 import {tariffProfile,profileKey} from './tariff-catalog.mjs';
+import {financialProfile,checkProfileTransition,checkEligibility,profileView} from './recipient-finance.mjs';
+import {reviewInput,reviewView} from './review-center.mjs';
 const hash=x=>createHash('sha256').update(JSON.stringify(x)).digest('hex');
 const roles=new Set(['driver','merchant','courier','platform']);
 const row=async(c,sql,args=[])=> (await c.query(sql,args)).rows[0];
@@ -17,7 +19,8 @@ const lock=(c,key)=>c.query('SELECT pg_advisory_xact_lock(hashtextextended($1::t
 const iso=v=>new Date(v).toISOString();
 const recipientOut=r=>({id:r.id,role:r.role,active:Number(r.active),created_at:iso(r.created_at)});
 const stateOut=r=>({operationId:r.id,state:r.state,providerReference:r.provider_reference,updatedAt:iso(r.updated_at),mode:'simulation_only'});
-export async function openPostgresStore({password,port=55432}={}){
+export async function openPostgresStore({password,port=55432,requireFinancialProfile=false}={}){
+  if(typeof requireFinancialProfile!=='boolean')throw new Error('Configuração de perfil inválida');
   if(typeof password!=='string'||password.length<16)throw new Error('Senha exclusiva de HML obrigatória');
   if(!Number.isInteger(port)||port<1||port>65535)throw new Error('Porta inválida');
   const {Pool}=await import('pg');
@@ -59,8 +62,54 @@ export async function openPostgresStore({password,port=55432}={}){
     return adjustmentSummary(Number(r.refunds),Number(r.chargebacks),Number(r.n));
   }
   const adjustmentRecords=async(c,id)=>(await c.query('SELECT result FROM simulated_adjustments WHERE operation_id=$1 ORDER BY adjustment_id',[id])).rows.map(r=>r.result);
-  try{await tx(async c=>{await c.query('SELECT id FROM operations LIMIT 0');await c.query('SELECT adjustment_id FROM simulated_adjustments LIMIT 0');await c.query('SELECT id FROM tariff_profiles LIMIT 0');});}catch(e){await pool.end();throw e;}
+  const currentProfile=(c,id)=>row(c,'SELECT version,status,reason,created_at FROM recipient_finance_profiles WHERE recipient_id=$1 ORDER BY version DESC LIMIT 1',[id]);
+  const profileOut=p=>p?{version:p.version,status:p.status,reason:p.reason,createdAt:iso(p.created_at)}:null;
+  const reviewOut=r=>r?{reviewId:r.review_id,operationId:r.operation_id,action:r.action,reason:r.reason,createdAt:iso(r.created_at)}:null;
+  async function reviewFor(c,r){
+    const counts=await row(c,"SELECT count(*) FILTER(WHERE result->'comparison'->>'result' IN ('divergent','manual_review')) AS bad,count(*) FILTER(WHERE result->'comparison'->>'result'='matched') AS matched FROM settlement_reports WHERE operation_id=$1",[r.id]);
+    const last=await row(c,'SELECT * FROM review_actions WHERE operation_id=$1 ORDER BY seq DESC LIMIT 1',[r.id]);
+    return reviewView(await serialize(c,r),stateOut(r),Number(counts.bad)>0,Number(counts.matched)>0,reviewOut(last));
+  }
+  try{await tx(async c=>{await c.query('SELECT id FROM operations LIMIT 0');await c.query('SELECT adjustment_id FROM simulated_adjustments LIMIT 0');await c.query('SELECT id FROM tariff_profiles LIMIT 0');await c.query('SELECT recipient_id FROM recipient_finance_profiles LIMIT 0');await c.query('SELECT seq FROM review_actions LIMIT 0');});}catch(e){await pool.end();throw e;}
   return {
+    getRecipientFinance(id){
+      identifier(id);return tx(async c=>{const r=await row(c,'SELECT * FROM recipients WHERE id=$1',[id]);if(!r)throw new Missing('Recebedor não encontrado');return profileView(r,profileOut(await currentProfile(c,id)),requireFinancialProfile);},{snapshot:true});
+    },
+    listRecipientFinance(after=''){
+      if(after!=='')identifier(after,'cursor');
+      return tx(async c=>{const rs=(await c.query('SELECT * FROM recipients WHERE id>$1 ORDER BY id LIMIT 100',[after])).rows;return Promise.all(rs.map(async r=>profileView(r,profileOut(await currentProfile(c,r.id)),requireFinancialProfile)));},{snapshot:true});
+    },
+    registerRecipientFinance(input){
+      const p=financialProfile(input);
+      return tx(async c=>{
+        const r=await row(c,'SELECT * FROM recipients WHERE id=$1 FOR UPDATE',[p.recipientId]);if(!r)throw new Missing('Recebedor não encontrado');
+        const old=await row(c,'SELECT * FROM recipient_finance_profiles WHERE recipient_id=$1 AND version=$2',[p.recipientId,p.version]);
+        if(old){if(old.status!==p.status||old.reason!==p.reason)throw new Conflict('Versão imutável');return {...p,createdAt:iso(old.created_at),replayed:true};}
+        if(p.status==='approved'&&!r.active)throw new Conflict('Recebedor inativo');
+        checkProfileTransition(await currentProfile(c,p.recipientId),p,Conflict);
+        const inserted=await row(c,'INSERT INTO recipient_finance_profiles(recipient_id,version,status,reason) VALUES($1,$2,$3,$4) RETURNING created_at',[p.recipientId,p.version,p.status,p.reason]);
+        await audit(c,'recipient.finance_'+p.status,p.recipientId);return {...p,createdAt:iso(inserted.created_at),replayed:false};
+      });
+    },
+    listReviewCases(after=''){
+      if(after!=='')identifier(after,'cursor');
+      return tx(async c=>{const rs=(await c.query("SELECT o.* FROM operations o WHERE o.id::text>$1 AND (o.state IN ('failed','manual_review') OR EXISTS(SELECT 1 FROM settlement_reports r WHERE r.operation_id=o.id AND r.result->'comparison'->>'result' IN ('divergent','manual_review'))) ORDER BY o.id LIMIT 100",[after])).rows;return Promise.all(rs.map(r=>reviewFor(c,r)));},{snapshot:true});
+    },
+    recordReview(id,input){
+      const data=reviewInput(input);
+      return tx(async c=>{
+        await lock(c,'review:'+data.reviewId);
+        const old=await row(c,'SELECT * FROM review_actions WHERE review_id=$1',[data.reviewId]);
+        if(old){if(old.operation_id!==id||old.action!==data.action||old.reason!==data.reason)throw new Conflict('Revisão reutilizada');return {...reviewOut(old),replayed:true};}
+        const r=await operationRow(c,id,true),item=await reviewFor(c,r);if(!item.reasons.length)throw new Conflict('Operação sem revisão pendente');
+        const inserted=await row(c,'INSERT INTO review_actions(review_id,operation_id,action,reason) VALUES($1,$2,$3,$4) RETURNING *',[data.reviewId,id,data.action,data.reason]);
+        await audit(c,'review.'+data.action,id);return {...reviewOut(inserted),replayed:false};
+      });
+    },
+    listReviewActions(id,after=0){
+      if(!Number.isSafeInteger(after)||after<0)fail('Cursor inválido');
+      return tx(async c=>{const r=await operationRow(c,id);return (await c.query('SELECT * FROM review_actions WHERE operation_id=$1 AND seq>$2 ORDER BY seq LIMIT 100',[r.id,after])).rows.map(x=>({...reviewOut(x),seq:Number(x.seq)}));},{snapshot:true});
+    },
     ledger(id){return tx(async c=>{const r=await operationRow(c,id);return ledgerProjection(await serialize(c,r),stateOut(r),await adjustmentRecords(c,r.id));},{snapshot:true});},
     registerTariff(input){
       const profile=tariffProfile(input);
@@ -82,7 +131,8 @@ export async function openPostgresStore({password,port=55432}={}){
         const q=await row(c,'SELECT count(*) AS n,min(o.created_at) AS oldest FROM outbox f JOIN operations o ON o.id=f.operation_id WHERE f.completed_at IS NULL');
         const reviews=await row(c,"SELECT count(DISTINCT operation_id) AS n FROM settlement_reports WHERE result->'comparison'->>'result' IN ('divergent','manual_review')");
         const adjusts=await row(c,'SELECT count(*) AS n FROM simulated_adjustments');
-        return monitorSnapshot(groups,q,reviews.n,adjusts.n);
+        const adjustmentGroups=(await c.query('SELECT o.kind,a.type,sum(a.amount_cents) AS amount FROM simulated_adjustments a JOIN operations o ON o.id=a.operation_id GROUP BY o.kind,a.type')).rows;
+        return monitorSnapshot(groups,q,reviews.n,adjusts.n,adjustmentGroups);
       },{snapshot:true});
     },
     recordAdjustment(input){
@@ -158,7 +208,7 @@ export async function openPostgresStore({password,port=55432}={}){
         if(old){if(old.fingerprint!==fingerprint)throw new Conflict('Chave reutilizada com outros dados');return {replayed:true,operation:await serialize(c,old)};}
         if(await row(c,'SELECT id FROM operations WHERE reference=$1',[reference]))throw new Conflict('Referência já registrada');
         const recipients=(await c.query('SELECT id,role,active FROM recipients WHERE id=ANY($1::text[]) ORDER BY id FOR SHARE',[split.allocations.map(a=>a.recipientId)])).rows;
-        for(const a of split.allocations){const r=recipients.find(x=>x.id===a.recipientId);if(!r||!r.active||r.role!==a.role)fail('Recebedor inexistente, inativo ou incompatível');}
+        for(const a of split.allocations){const r=recipients.find(x=>x.id===a.recipientId);if(!r||!r.active||r.role!==a.role)fail('Recebedor inexistente, inativo ou incompatível');checkEligibility(await currentProfile(c,a.recipientId),requireFinancialProfile,Conflict);}
         const id=randomUUID();
         const op=await row(c,'INSERT INTO operations(id,kind,reference,idem,fingerprint,gross_cents,fee_cents) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING *',[id,split.kind,reference,key,fingerprint,split.totalCents,split.feeCents]);
         for(const a of split.allocations)await c.query('INSERT INTO allocations(operation_id,recipient_id,gross_cents,fee_cents) VALUES($1,$2,$3,$4)',[id,a.recipientId,a.grossCents,a.feeCents]);

@@ -141,3 +141,38 @@ test('PostgreSQL real: catálogo imutável e ajustes por recebedor concorrentes'
   assert.equal((await s.ledger(op.id)).refundCents,200);
  }finally{await s.close();}
 });
+
+test('PostgreSQL real: habilitação estrita concorrente, revisão e consolidação', {skip:!enabled},async()=>{
+ const s=await openPostgresStore({password:process.env.APOIS_PAY_HML_APP_PASSWORD,requireFinancialProfile:true});
+ try{
+  const recipientId='hml-pg-fin-driver';
+  await s.register({id:recipientId,role:'driver'});
+  const op={reference:'hml-pg-fin-ride',kind:'ride',totalCents:2000,feeCents:20,feePayerId:recipientId,recipients:[{id:recipientId,role:'driver',grossCents:2000}]};
+  await assert.rejects(s.create(op,'hml-pg-fin-key'),Conflict);
+  const pending={recipientId,version:1,status:'pending',reason:'initial_review'};
+  const pp=await Promise.all([s.registerRecipientFinance(pending),s.registerRecipientFinance(pending)]);assert.equal(pp.filter(x=>!x.replayed).length,1);
+  await s.registerRecipientFinance({recipientId,version:2,status:'approved',reason:'fixture_verified'});
+  const o=(await s.create(op,'hml-pg-fin-key')).operation;
+  await s.registerRecipientFinance({recipientId,version:3,status:'suspended',reason:'risk_review'});
+  await assert.rejects(s.create({...op,reference:'hml-pg-fin-other'},'hml-pg-fin-other'),Conflict);
+  assert.equal((await s.create(op,'hml-pg-fin-key')).replayed,true);
+  for(let i=0;i<20&&(await s.getFinancial(o.id)).state==='queued';i++)await s.drain();
+  const e={...simulate(o),status:'settled',allocations:[{recipientId,netCents:1980}]};
+  await s.ingest({eventId:'hml-pg-fin-settle',evidence:e});
+  const before=await s.monitoring();
+  await s.recordAdjustment({adjustmentId:'hml-pg-fin-adjustment',operationReference:o.reference,providerReference:'sim-'+o.id,type:'refund',amountCents:100,currency:'BRL',allocations:[{recipientId,amountCents:100}]});
+  const action={reviewId:'hml-pg-review',action:'acknowledged',reason:'adjustment_seen'};
+  const actions=await Promise.all([s.recordReview(o.id,action),s.recordReview(o.id,action)]);assert.equal(actions.filter(x=>!x.replayed).length,1);
+  const item=(await s.listReviewCases()).find(x=>x.id===o.id);
+  assert.equal(item.state,'manual_review');assert.equal(item.lastReview.action,'acknowledged');
+  assert.equal((await s.listReviewActions(o.id)).length,1);assert.equal((await s.getRecipientFinance(recipientId)).eligible,false);
+  assert.equal(BigInt((await s.monitoring()).byKind.ride.refundCents)-BigInt(before.byKind.ride.refundCents),100n);
+  const {Pool}=await import('pg');const pool=new Pool({host:'127.0.0.1',port:55432,database:'apois_pay_hml',user:'apois_pay_app',password:process.env.APOIS_PAY_HML_APP_PASSWORD});
+  const c=await pool.connect();
+  try{await c.query('SET ROLE apois_pay_runtime');
+    await assert.rejects(c.query("UPDATE apois_pay_hml.recipient_finance_profiles SET status='approved'"),e=>e.code==='42501');
+    await assert.rejects(c.query("INSERT INTO apois_pay_hml.recipient_finance_profiles(recipient_id,version,status,reason) VALUES($1,4,'approved','fixture_verified')",[recipientId]),e=>e.code==='P0001');
+    await assert.rejects(c.query("DELETE FROM apois_pay_hml.review_actions"),e=>e.code==='42501');
+  }finally{c.release();await pool.end();}
+ }finally{await s.close();}
+});

@@ -2,6 +2,7 @@ import {createServer} from 'node:http';
 import {quoteTariff} from './tariffs.mjs';
 import {quoteProfile} from './tariff-catalog.mjs';
 import {ledgerCsv} from './ledger.mjs';
+import {consolidatedCsv} from './review-center.mjs';
 import {createSimulatorWorker} from './simulator-worker.mjs';
 import {authenticate,mayKind,mayWrite,verifySignature,secret,exact,operationInput} from './security.mjs';
 import {adminSessions,fixedWindowLimiter} from './admin-security.mjs';
@@ -95,6 +96,42 @@ export function makeServer({store,token,tokens,webhookKey,reportKey,adjustmentKe
         if(!['admin','auditor'].includes(role))return denied(res);
         return send(res,200,{items:await store.listReports(p.split('/').at(-1),url.searchParams.get('after')??'')});
       }
+      if(m==='GET'&&p==='/v1/reports/consolidated'){
+        if(!['admin','auditor'].includes(role))return denied(res);
+        const snapshot=await store.monitoring();
+        if(url.searchParams.get('format')==='csv'){
+          res.writeHead(200,{'Content-Type':'text/csv; charset=utf-8','Content-Disposition':'attachment; filename="apois-pay-hml-consolidated.csv"','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});
+          return res.end(consolidatedCsv(snapshot));
+        }
+        return send(res,200,snapshot);
+      }
+      if(m==='GET'&&p==='/v1/recipient-finance'){
+        if(!['admin','auditor'].includes(role))return denied(res);
+        return send(res,200,{items:await store.listRecipientFinance(url.searchParams.get('after')??'')});
+      }
+      if(m==='POST'&&p==='/v1/recipient-finance'){
+        if(role!=='admin')return denied(res);
+        const profile=await store.registerRecipientFinance(await body(req));return send(res,profile.replayed?200:201,profile);
+      }
+      if(m==='GET'&&/^\/v1\/recipient-finance\/[^/]+$/.test(p)){
+        if(!['admin','auditor'].includes(role))return denied(res);
+        return send(res,200,await store.getRecipientFinance(p.split('/').at(-1)));
+      }
+      if(m==='GET'&&p==='/v1/review-cases'){
+        if(!['admin','auditor'].includes(role))return denied(res);
+        return send(res,200,{items:await store.listReviewCases(url.searchParams.get('after')??'')});
+      }
+      if(/^\/v1\/review-cases\/[^/]+\/actions$/.test(p)){
+        const id=p.split('/')[3];
+        if(m==='GET'){
+          if(!['admin','auditor'].includes(role))return denied(res);
+          return send(res,200,{items:await store.listReviewActions(id,Number(url.searchParams.get('after')??0))});
+        }
+        if(m==='POST'){
+          if(role!=='admin')return denied(res);
+          const result=await store.recordReview(id,await body(req));return send(res,result.replayed?200:201,result);
+        }
+      }
       if(m==='GET'&&p==='/v1/monitoring')return ['admin','auditor'].includes(role)?send(res,200,{...await store.monitoring(),worker:worker?.status()??{enabled:false,mode:'simulation_only'}}):denied(res);
       if(m==='GET'&&/^\/v1\/ledger\/[^/]+$/.test(p)){
         if(!['admin','auditor'].includes(role))return denied(res);
@@ -153,7 +190,8 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
   if(!token||token.length<32)throw new Error('Token obrigatório');
   const storage=process.env.APOIS_PAY_STORAGE||'sqlite';
   if(!['sqlite','postgres'].includes(storage))throw new Error('Armazenamento inválido');
-  const store=storage==='postgres'?await openPostgresStore({password:process.env.APOIS_PAY_HML_APP_PASSWORD,port:Number(process.env.APOIS_PAY_HML_DB_PORT||55432)}):openStore(process.env.APOIS_PAY_DB||'./apois-pay.sqlite');
+  const requireFinancialProfile=process.env.APOIS_PAY_REQUIRE_FINANCIAL_PROFILE==='true';
+  const store=storage==='postgres'?await openPostgresStore({password:process.env.APOIS_PAY_HML_APP_PASSWORD,port:Number(process.env.APOIS_PAY_HML_DB_PORT||55432),requireFinancialProfile}):openStore(process.env.APOIS_PAY_DB||'./apois-pay.sqlite',{requireFinancialProfile});
   const port=Number(process.env.PORT||3215);
   if(!Number.isInteger(port)||port<1||port>65535)throw new Error('Porta inválida');
   const tokens=Object.fromEntries(Object.entries({admin:token,rides:process.env.APOIS_PAY_RIDES_TOKEN,deliveries:process.env.APOIS_PAY_DELIVERIES_TOKEN,billing:process.env.APOIS_PAY_BILLING_TOKEN,auditor:process.env.APOIS_PAY_AUDITOR_TOKEN}).filter(([,v])=>v));

@@ -1,13 +1,15 @@
 import {DatabaseSync} from 'node:sqlite';
 import {randomUUID,createHash} from 'node:crypto';
 import {installFinancial} from './financial.mjs';
+import {checkEligibility} from './recipient-finance.mjs';
 import {calculateSplit,identifier,fail} from './split.mjs';
 export class Conflict extends Error {}
 export class Missing extends Error {}
 const roles=new Set(['driver','merchant','courier','platform']);
 const json=JSON.stringify;
 const hash=value=>createHash('sha256').update(json(value)).digest('hex');
-export function openStore(path){
+export function openStore(path,{requireFinancialProfile=false}={}){
+  if(typeof requireFinancialProfile!=='boolean')throw new Error('Configuração de perfil inválida');
   const db=new DatabaseSync(path);
   db.exec(`
   PRAGMA foreign_keys=ON;
@@ -30,7 +32,7 @@ export function openStore(path){
   const audit=(action,target)=>db.prepare('INSERT INTO audit(action,target,created_at) VALUES(?,?,?)').run(action,target,now());
   const recipient=id=>db.prepare('SELECT id,role,active,created_at FROM recipients WHERE id=?').get(id);
   const serialize=row=>({id:row.id,reference:row.reference,createdAt:row.created_at,...JSON.parse(row.payload)});
-  const financial=installFinancial(db,{tx,audit,serialize,Conflict,Missing});
+  const financial=installFinancial(db,{tx,audit,serialize,Conflict,Missing,requireFinancialProfile});
   return {
     ...financial,
     register(input){
@@ -68,6 +70,7 @@ export function openStore(path){
         for(const a of split.allocations){
           const r=recipient(a.recipientId);
           if(!r||!r.active||r.role!==a.role)fail('Recebedor inexistente, inativo ou incompatível');
+          checkEligibility(db.prepare('SELECT status FROM recipient_finance_profiles WHERE recipient_id=? ORDER BY version DESC LIMIT 1').get(a.recipientId),requireFinancialProfile,Conflict);
         }
         const id=randomUUID(),created_at=now(),payload=json(split);
         db.prepare('INSERT INTO operations(id,reference,idem,fingerprint,payload,status,created_at) VALUES(?,?,?,?,?,?,?)').run(id,reference,key,fingerprint,payload,split.status,created_at);

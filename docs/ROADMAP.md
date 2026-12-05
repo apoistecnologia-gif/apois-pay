@@ -45,3 +45,7 @@ Sem custódia, sem comissão por corrida ou entrega, mensalidades separadas, sem
 ## 0.7
 - Projeção por operação/recebedor, ajustes explícitos limitados, perfis de tarifa fictícios versionados, CSV individual, worker simulado opcional com retentativa.
 - Pendências: PSP sandbox autenticado, tarifas comerciais, regras de estorno do PSP, contabilidade e segurança definitiva, integração real dos apps em ambiente segregado.
+
+## 0.8
+- Cadastro financeiro fictício versionado e modo estrito opcional, central de casos com ações imutáveis, relatórios consolidados, painel de consulta. Ver HML-0.8.md.
+- Próximos: identidade administrativa individual, trilha por operador, homologação PSP externa, plano de segurança e continuidade e integração de ambiente real HML.

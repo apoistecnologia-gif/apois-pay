@@ -38,3 +38,6 @@ Consultar HML-0.6.md para observabilidade financeira e cotação fictícia de ta
 
 ## Extensão 0.7
 Ver HML-0.7.md: livro de registros derivado, ajustes por recebedor, catálogo de tarifas imutável, worker simulado local e exportação.
+
+## Extensão 0.8
+Ver HML-0.8.md: perfis fictícios, controle de elegibilidade de novos cálculos e revisão administrativa não resolutiva, consolidado.
