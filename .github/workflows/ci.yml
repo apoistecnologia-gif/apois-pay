@@ -55,6 +55,7 @@ jobs:
           docker exec -i "$CONTAINER_ID" psql -U apois_hml -d apois_pay_hml -v ON_ERROR_STOP=1 < db/postgres/004_adjustments.sql
           docker exec -i "$CONTAINER_ID" psql -U apois_hml -d apois_pay_hml -v ON_ERROR_STOP=1 < db/postgres/005_tariffs.sql
           docker exec -i "$CONTAINER_ID" psql -U apois_hml -d apois_pay_hml -v ON_ERROR_STOP=1 < db/postgres/006_finance_review.sql
+          docker exec -i "$CONTAINER_ID" psql -U apois_hml -d apois_pay_hml -v ON_ERROR_STOP=1 < db/postgres/007_operators.sql
           docker exec -i "$CONTAINER_ID" psql -U apois_hml -d apois_pay_hml -v ON_ERROR_STOP=1 < db/postgres/smoke.sql
       - uses: actions/setup-node@v4
         with:
@@ -78,7 +79,7 @@ jobs:
           docker exec "$CONTAINER_ID" createdb -U apois_hml apois_pay_restore_hml
           docker exec -i "$CONTAINER_ID" pg_restore -U apois_hml -d apois_pay_restore_hml --exit-on-error < "$RUNNER_TEMP/apois-hml.dump"
           for DB in apois_pay_hml apois_pay_restore_hml; do
-            docker exec "$CONTAINER_ID" psql -U apois_hml -d "$DB" -v ON_ERROR_STOP=1 -Atc "SELECT (SELECT count(*) FROM apois_pay_hml.operations),(SELECT count(*) FROM apois_pay_hml.evidence),(SELECT count(*) FROM apois_pay_hml.settlement_reports),(SELECT count(*) FROM apois_pay_hml.simulated_adjustments),(SELECT count(*) FROM apois_pay_hml.tariff_profiles),(SELECT count(*) FROM apois_pay_hml.recipient_finance_profiles),(SELECT count(*) FROM apois_pay_hml.review_actions),(SELECT count(*) FROM apois_pay_hml.audit),(SELECT sum(gross_cents) FROM apois_pay_hml.operations)" > "$RUNNER_TEMP/$DB.counts"
+            docker exec "$CONTAINER_ID" psql -U apois_hml -d "$DB" -v ON_ERROR_STOP=1 -Atc "SELECT (SELECT count(*) FROM apois_pay_hml.operations),(SELECT count(*) FROM apois_pay_hml.evidence),(SELECT count(*) FROM apois_pay_hml.settlement_reports),(SELECT count(*) FROM apois_pay_hml.simulated_adjustments),(SELECT count(*) FROM apois_pay_hml.tariff_profiles),(SELECT count(*) FROM apois_pay_hml.recipient_finance_profiles),(SELECT count(*) FROM apois_pay_hml.review_actions),(SELECT count(*) FROM apois_pay_hml.operator_totp_steps),(SELECT count(*) FROM apois_pay_hml.audit),(SELECT sum(gross_cents) FROM apois_pay_hml.operations)" > "$RUNNER_TEMP/$DB.counts"
           done
           diff "$RUNNER_TEMP/apois_pay_hml.counts" "$RUNNER_TEMP/apois_pay_restore_hml.counts"
           cat "$RUNNER_TEMP/apois_pay_restore_hml.counts"

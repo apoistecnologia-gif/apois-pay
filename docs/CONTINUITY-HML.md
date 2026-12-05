@@ -1,0 +1,17 @@
+# Continuidade operacional — laboratório, não produção
+Escopo: API local de simulação, bancos isolados, nenhum dado bancário ou valor real. Responsável deve ser designado pela APOIS antes de qualquer piloto.
+ 
+## Incidente
+1. Interromper worker local e novas entradas, preservar banco e logs; não reprocessar eventos externos nem alterar estados para forçar sucesso.
+2. Identificar commit, versão e horário, verificar fila, divergências e auditoria. Em suspeita de credencial exposta, revogar no provedor correspondente, substituir segredos por canal seguro e reiniciar somente o ambiente HML.
+3. Restaurar cópia em banco isolado, nunca sobre a única cópia. Usar pg_dump/pg_restore ou backup SQLite consistente, não copiar arquivo SQLite ativo ignorando WAL. Comparar contagens, totais, amostras de evidências e permissões. Testar replay e conciliação antes de retomar simulação.
+4. Registrar causa, ações, operador, impacto, evidências, aprovação da retomada e medidas preventivas.
+ 
+CI verifica backup/restore sintético, não política de retenção, criptografia, restauração em infraestrutura real, RTO ou RPO. Metas devem ser definidas e medidas em HML antes de produção. Não contratar infraestrutura sem autorização.
+ 
+## Bloqueios para operação real
+- Contrato e homologação PSP com recebimento direto por recebedor, KYC PF/PJ, tarifas, estorno e chargeback, sem custódia própria e sem comissão APOIS.
+- Teste autenticado em sandbox autorizado, autenticação de webhooks, validação de extrato independente, idempotência externa e tratamento de timeout ambíguo.
+- Identidade corporativa, MFA obrigatório, TLS, gestão de segredos, revogação de acesso e auditoria persistente protegida, segregação de ambientes e revisão de código.
+- Integrar backends reais somente em ambiente HML segregado; validar regras de cobrança, descontos, frete, mensalidade e momento de autorização.
+- Análise jurídica/regulatória, contabilidade, proteção de dados, continuidade com metas verificadas, testes de carga, incidentes e aceite formal. Não declarar produto pronto para produção apenas por CI verde.

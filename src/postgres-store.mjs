@@ -11,10 +11,11 @@ import {ledgerProjection,validateAllocation} from './ledger.mjs';
 import {tariffProfile,profileKey} from './tariff-catalog.mjs';
 import {financialProfile,checkProfileTransition,checkEligibility,profileView} from './recipient-finance.mjs';
 import {reviewInput,reviewView} from './review-center.mjs';
+import {currentActor} from './audit-context.mjs';
 const hash=x=>createHash('sha256').update(JSON.stringify(x)).digest('hex');
 const roles=new Set(['driver','merchant','courier','platform']);
 const row=async(c,sql,args=[])=> (await c.query(sql,args)).rows[0];
-const audit=(c,action,target)=>c.query('INSERT INTO audit(action,target) VALUES($1,$2)',[action,target]);
+const audit=(c,action,target)=>c.query('INSERT INTO audit(action,target,actor) VALUES($1,$2,$3)',[action,target,currentActor()]);
 const lock=(c,key)=>c.query('SELECT pg_advisory_xact_lock(hashtextextended($1::text,0))',[key]);
 const iso=v=>new Date(v).toISOString();
 const recipientOut=r=>({id:r.id,role:r.role,active:Number(r.active),created_at:iso(r.created_at)});
@@ -70,8 +71,16 @@ export async function openPostgresStore({password,port=55432,requireFinancialPro
     const last=await row(c,'SELECT * FROM review_actions WHERE operation_id=$1 ORDER BY seq DESC LIMIT 1',[r.id]);
     return reviewView(await serialize(c,r),stateOut(r),Number(counts.bad)>0,Number(counts.matched)>0,reviewOut(last));
   }
-  try{await tx(async c=>{await c.query('SELECT id FROM operations LIMIT 0');await c.query('SELECT adjustment_id FROM simulated_adjustments LIMIT 0');await c.query('SELECT id FROM tariff_profiles LIMIT 0');await c.query('SELECT recipient_id FROM recipient_finance_profiles LIMIT 0');await c.query('SELECT seq FROM review_actions LIMIT 0');});}catch(e){await pool.end();throw e;}
+  try{await tx(async c=>{await c.query('SELECT id FROM operations LIMIT 0');await c.query('SELECT adjustment_id FROM simulated_adjustments LIMIT 0');await c.query('SELECT id FROM tariff_profiles LIMIT 0');await c.query('SELECT recipient_id FROM recipient_finance_profiles LIMIT 0');await c.query('SELECT seq FROM review_actions LIMIT 0');await c.query('SELECT operator_id FROM operator_totp_steps LIMIT 0');await c.query('SELECT actor FROM audit LIMIT 0');});}catch(e){await pool.end();throw e;}
   return {
+    consumeOperatorStep(id,step){
+      if(!/^hml-op-[A-Za-z0-9_-]{1,64}$/.test(id)||!Number.isSafeInteger(step)||step<0)fail('Operador inválido');
+      return tx(async c=>{
+        const r=await row(c,'INSERT INTO operator_totp_steps(operator_id,last_step) VALUES($1,$2) ON CONFLICT(operator_id) DO UPDATE SET last_step=EXCLUDED.last_step WHERE operator_totp_steps.last_step<EXCLUDED.last_step RETURNING operator_id',[id,step]);
+        if(!r)return false;await audit(c,'operator.login',id);return true;
+      });
+    },
+    recordOperatorLogout(id){return tx(c=>audit(c,'operator.logout',identifier(id)));},
     getRecipientFinance(id){
       identifier(id);return tx(async c=>{const r=await row(c,'SELECT * FROM recipients WHERE id=$1',[id]);if(!r)throw new Missing('Recebedor não encontrado');return profileView(r,profileOut(await currentProfile(c,id)),requireFinancialProfile);},{snapshot:true});
     },
@@ -245,7 +254,7 @@ export async function openPostgresStore({password,port=55432,requireFinancialPro
     },
     listAudit(after=0){
       if(!Number.isSafeInteger(after)||after<0)fail('Cursor inválido');
-      return tx(async c=>(await c.query('SELECT seq,action,target,created_at FROM audit WHERE seq>$1 ORDER BY seq LIMIT 100',[after])).rows.map(x=>({...x,seq:Number(x.seq),created_at:iso(x.created_at)})));
+      return tx(async c=>(await c.query('SELECT seq,action,target,created_at,actor FROM audit WHERE seq>$1 ORDER BY seq LIMIT 100',[after])).rows.map(x=>({...x,seq:Number(x.seq),created_at:iso(x.created_at)})));
     },
     overview(after=''){
       if(after!=='')identifier(after,'cursor');

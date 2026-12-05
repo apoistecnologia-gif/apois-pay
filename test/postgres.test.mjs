@@ -176,3 +176,15 @@ test('PostgreSQL real: habilitação estrita concorrente, revisão e consolidaç
   }finally{c.release();await pool.end();}
  }finally{await s.close();}
 });
+
+test('PostgreSQL real: passo TOTP persistente concorrente e ator de auditoria', {skip:!enabled},async()=>{
+ const {withActor}=await import('../src/audit-context.mjs');
+ const s=await openPostgresStore({password:process.env.APOIS_PAY_HML_APP_PASSWORD});const id='hml-op-pg';
+ try{
+  const results=await Promise.all([withActor(id,()=>s.consumeOperatorStep(id,100)),withActor(id,()=>s.consumeOperatorStep(id,100))]);assert.deepEqual(results.sort(),[false,true]);
+  assert.equal(await s.consumeOperatorStep(id,99),false);
+  await withActor(id,()=>s.register({id:'hml-pg-operator-driver',role:'driver'}));
+  assert.equal((await s.listAudit()).find(x=>x.target==='hml-pg-operator-driver').actor,id);
+ }finally{await s.close();}
+ const reopened=await openPostgresStore({password:process.env.APOIS_PAY_HML_APP_PASSWORD});try{assert.equal(await reopened.consumeOperatorStep(id,100),false);}finally{await reopened.close();}
+});

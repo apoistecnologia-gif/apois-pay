@@ -17,3 +17,4 @@ services:
       - ./db/postgres/004_adjustments.sql:/docker-entrypoint-initdb.d/004_adjustments.sql:ro
       - ./db/postgres/005_tariffs.sql:/docker-entrypoint-initdb.d/005_tariffs.sql:ro
       - ./db/postgres/006_finance_review.sql:/docker-entrypoint-initdb.d/006_finance_review.sql:ro
+      - ./db/postgres/007_operators.sql:/docker-entrypoint-initdb.d/007_operators.sql:ro

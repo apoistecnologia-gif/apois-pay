@@ -6,6 +6,8 @@ import {consolidatedCsv} from './review-center.mjs';
 import {createSimulatorWorker} from './simulator-worker.mjs';
 import {authenticate,mayKind,mayWrite,verifySignature,secret,exact,operationInput} from './security.mjs';
 import {adminSessions,fixedWindowLimiter} from './admin-security.mjs';
+import {operatorSessions} from './operator-security.mjs';
+import {withActor} from './audit-context.mjs';
 import {readFileSync} from 'node:fs';
 import {pathToFileURL} from 'node:url';
 import {InputError,calculateSplit} from './split.mjs';
@@ -28,11 +30,15 @@ function parse(raw){
   return data;
 }
 async function body(req){return parse(await rawBody(req));}
-export function makeServer({store,token,tokens,webhookKey,reportKey,adjustmentKey,adminTotpSecret,worker,rateLimit=600,loginLimit=5}){
-  const auth=authenticate(tokens??{admin:token});
+export function makeServer({store,token,tokens,webhookKey,reportKey,adjustmentKey,adminTotpSecret,operators,worker,rateLimit=600,loginLimit=5}){
+  const suppliedTokens=tokens??(token?{admin:token}:{});
+  const auth=operators!==undefined&&Object.keys(suppliedTokens).length===0?()=>null:authenticate(suppliedTokens);
   if(webhookKey){secret(webhookKey);if(Object.values(tokens??{admin:token}).includes(webhookKey))throw new Error('Segredo webhook deve ser distinto');}
   if(reportKey){secret(reportKey);if([webhookKey,...Object.values(tokens??{admin:token})].includes(reportKey))throw new Error('Segredo de relatório deve ser distinto');}
   if(adjustmentKey){secret(adjustmentKey);if([webhookKey,reportKey,...Object.values(tokens??{admin:token})].includes(adjustmentKey))throw new Error('Segredo de ajuste deve ser distinto');}
+  const individual=operators!==undefined;
+  if(individual&&adminTotpSecret)throw new Error('Não misture MFA legado e individual');
+  const operatorsAuth=individual?operatorSessions(operators,{reservedSecrets:[...Object.values(tokens??{admin:token}),webhookKey,reportKey,adjustmentKey],consumeStep:(id,step)=>withActor(id,()=>store.consumeOperatorStep(id,step)),loginLimit}):null;
   const sessions=adminTotpSecret?adminSessions(adminTotpSecret):null;
   const allow=fixedWindowLimiter({limit:rateLimit,windowMs:60000});
   const loginAllow=fixedWindowLimiter({limit:loginLimit,windowMs:60000});
@@ -71,6 +77,13 @@ export function makeServer({store,token,tokens,webhookKey,reportKey,adjustmentKe
       const header=req.headers.authorization;
       const baseRole=auth(header);
       if(p==='/v1/admin/session'&&m==='POST'){
+        if(operatorsAuth){
+          const wait=loginAllow();if(wait)return limited(res,wait);
+          const input=await body(req);exact(input,['code']);
+          const result=await operatorsAuth.issue(header,input.code);
+          if(result.retry)return limited(res,result.retry);
+          return result.denied?send(res,401,{error:'Não autorizado'}):send(res,200,result);
+        }
         if(!sessions)return send(res,404,{error:'MFA não configurado'});
         const wait=loginAllow();if(wait)return limited(res,wait);
         if(baseRole!=='admin')return send(res,401,{error:'Não autorizado'});
@@ -78,9 +91,18 @@ export function makeServer({store,token,tokens,webhookKey,reportKey,adjustmentKe
         const issued=sessions.issue(input.code);
         return issued?send(res,200,issued):send(res,401,{error:'Não autorizado'});
       }
-      const role=sessions?.valid(header)?'admin':baseRole==='admin'&&sessions?null:baseRole;
+      const operator=operatorsAuth?.valid(header);
+      const role=operator?.role??(individual?(['admin','auditor'].includes(baseRole)?null:baseRole):(sessions?.valid(header)?'admin':baseRole==='admin'&&sessions?null:baseRole));
       if(!role)return send(res,401,{error:'Não autorizado'});
+      const actor=operator?.id??(role==='admin'||role==='auditor'?'legacy-'+role:'service-'+role);
+      return await withActor(actor,async()=>{
+      if(individual&&baseRole&&['admin','auditor'].includes(baseRole)&&!operator)return send(res,401,{error:'Não autorizado'});
+      if(m==='GET'&&p==='/v1/admin/whoami'){
+        if(!['admin','auditor'].includes(role))return denied(res);
+        return send(res,200,{role,operatorId:operator?.id??null,individual:!!operator,mode:'simulation_only'});
+      }
       if(p==='/v1/admin/session'&&m==='DELETE'){
+        if(operator){operatorsAuth.revoke(header);await store.recordOperatorLogout(operator.id);return send(res,200,{revoked:true});}
         if(role!=='admin'||!sessions?.valid(header))return denied(res);
         sessions.revoke(header);return send(res,200,{revoked:true});
       }
@@ -175,6 +197,7 @@ export function makeServer({store,token,tokens,webhookKey,reportKey,adjustmentKe
       if(m==='GET'&&/^\/v1\/operations\/[^/]+$/.test(p)){const op=await store.get(p.split('/').at(-1));return mayKind(role,op.kind)?send(res,200,op):denied(res);}
       if(m==='GET'&&p==='/v1/audit')return ['admin','auditor'].includes(role)?send(res,200,{items:await store.listAudit(Number(url.searchParams.get('after')??0))}):denied(res);
       return send(res,404,{error:'Rota não encontrada'});
+      });
     }catch(e){
       if(res.headersSent||res.destroyed)return;
       const status=e instanceof InputError?400:e instanceof Conflict?409:e instanceof Missing?404:500;
@@ -187,7 +210,8 @@ export function makeServer({store,token,tokens,webhookKey,reportKey,adjustmentKe
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
   const token=process.env.APOIS_PAY_API_TOKEN;
-  if(!token||token.length<32)throw new Error('Token obrigatório');
+  const operators=process.env.APOIS_PAY_HML_OPERATORS_JSON?JSON.parse(process.env.APOIS_PAY_HML_OPERATORS_JSON):undefined;
+  if(operators===undefined&&(!token||token.length<32))throw new Error('Token obrigatório');
   const storage=process.env.APOIS_PAY_STORAGE||'sqlite';
   if(!['sqlite','postgres'].includes(storage))throw new Error('Armazenamento inválido');
   const requireFinancialProfile=process.env.APOIS_PAY_REQUIRE_FINANCIAL_PROFILE==='true';
@@ -196,7 +220,7 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
   if(!Number.isInteger(port)||port<1||port>65535)throw new Error('Porta inválida');
   const tokens=Object.fromEntries(Object.entries({admin:token,rides:process.env.APOIS_PAY_RIDES_TOKEN,deliveries:process.env.APOIS_PAY_DELIVERIES_TOKEN,billing:process.env.APOIS_PAY_BILLING_TOKEN,auditor:process.env.APOIS_PAY_AUDITOR_TOKEN}).filter(([,v])=>v));
   const worker=process.env.APOIS_PAY_SIMULATOR_WORKER==='true'?createSimulatorWorker({store,onFailure:()=>console.error('Falha no simulador; nova tentativa programada')}):undefined;
-  const server=makeServer({store,tokens,worker,webhookKey:process.env.APOIS_PAY_SIMULATOR_WEBHOOK_KEY,reportKey:process.env.APOIS_PAY_SIMULATOR_REPORT_KEY,adjustmentKey:process.env.APOIS_PAY_SIMULATOR_ADJUSTMENT_KEY,adminTotpSecret:process.env.APOIS_PAY_ADMIN_TOTP_HEX});
+  const server=makeServer({store,tokens,operators,worker,webhookKey:process.env.APOIS_PAY_SIMULATOR_WEBHOOK_KEY,reportKey:process.env.APOIS_PAY_SIMULATOR_REPORT_KEY,adjustmentKey:process.env.APOIS_PAY_SIMULATOR_ADJUSTMENT_KEY,adminTotpSecret:process.env.APOIS_PAY_ADMIN_TOTP_HEX});
   server.listen(port,'127.0.0.1',()=>{worker?.start();console.log('APOIS PAY local, somente simulação, porta '+port);});
   for(const signal of ['SIGINT','SIGTERM'])process.once(signal,()=>server.close(async()=>{await worker?.stop();await store.close();process.exit(0);}));
 }

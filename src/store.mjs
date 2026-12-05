@@ -1,6 +1,7 @@
 import {DatabaseSync} from 'node:sqlite';
 import {randomUUID,createHash} from 'node:crypto';
 import {installFinancial} from './financial.mjs';
+import {currentActor} from './audit-context.mjs';
 import {checkEligibility} from './recipient-finance.mjs';
 import {calculateSplit,identifier,fail} from './split.mjs';
 export class Conflict extends Error {}
@@ -27,14 +28,31 @@ export function openStore(path,{requireFinancialProfile=false}={}){
   CREATE TRIGGER IF NOT EXISTS audit_no_update BEFORE UPDATE ON audit BEGIN SELECT RAISE(ABORT,'audit append only'); END;
   CREATE TRIGGER IF NOT EXISTS audit_no_delete BEFORE DELETE ON audit BEGIN SELECT RAISE(ABORT,'audit append only'); END;
   `);
+  // SQLite upgrade preserves prior audit rows, marking them unattributed.
+  if(!db.prepare('PRAGMA table_info(audit)').all().some(c=>c.name==='actor')){
+    db.exec("ALTER TABLE audit ADD COLUMN actor TEXT NOT NULL DEFAULT 'legacy-unattributed'");
+  }
+  db.exec(`CREATE TABLE IF NOT EXISTS operator_totp_steps(
+    operator_id TEXT PRIMARY KEY, last_step INTEGER NOT NULL CHECK(last_step>=0));
+  `);
   const now=()=>new Date().toISOString();
   const tx=fn=>{db.exec('BEGIN IMMEDIATE');try{const value=fn();db.exec('COMMIT');return value;}catch(e){db.exec('ROLLBACK');throw e;}};
-  const audit=(action,target)=>db.prepare('INSERT INTO audit(action,target,created_at) VALUES(?,?,?)').run(action,target,now());
+  const audit=(action,target)=>db.prepare('INSERT INTO audit(action,target,created_at,actor) VALUES(?,?,?,?)').run(action,target,now(),currentActor());
   const recipient=id=>db.prepare('SELECT id,role,active,created_at FROM recipients WHERE id=?').get(id);
   const serialize=row=>({id:row.id,reference:row.reference,createdAt:row.created_at,...JSON.parse(row.payload)});
   const financial=installFinancial(db,{tx,audit,serialize,Conflict,Missing,requireFinancialProfile});
   return {
     ...financial,
+    consumeOperatorStep(id,step){
+      if(!/^hml-op-[A-Za-z0-9_-]{1,64}$/.test(id)||!Number.isSafeInteger(step)||step<0)fail('Operador inválido');
+      return tx(()=>{
+        const old=db.prepare('SELECT last_step FROM operator_totp_steps WHERE operator_id=?').get(id);
+        if(old&&old.last_step>=step)return false;
+        db.prepare('INSERT INTO operator_totp_steps VALUES(?,?) ON CONFLICT(operator_id) DO UPDATE SET last_step=excluded.last_step').run(id,step);
+        audit('operator.login',id);return true;
+      });
+    },
+    recordOperatorLogout(id){return tx(()=>audit('operator.logout',identifier(id)));},
     register(input){
       const id=identifier(input?.id),role=input?.role;
       if(!roles.has(role)) fail('Papel inválido');
@@ -85,7 +103,7 @@ export function openStore(path,{requireFinancialProfile=false}={}){
     },
     listAudit(after=0){
       if(!Number.isSafeInteger(after)||after<0)fail('Cursor inválido');
-      return db.prepare('SELECT seq,action,target,created_at FROM audit WHERE seq>? ORDER BY seq LIMIT 100').all(after);
+      return db.prepare('SELECT seq,action,target,created_at,actor FROM audit WHERE seq>? ORDER BY seq LIMIT 100').all(after);
     },
     close(){db.close();}
   };

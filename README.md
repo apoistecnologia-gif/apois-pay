@@ -30,3 +30,5 @@ Núcleo de homologação local 0.7: SQLite/PostgreSQL, estados simulados, webhoo
 Código de uso interno da APOIS. Todos os direitos reservados.
 
 Versão 0.8: ver [HML-0.8](docs/HML-0.8.md) para cadastro financeiro fictício, central de revisão e relatórios consolidados.
+
+Versão 0.9: [operadores e segurança HML](docs/HML-0.9.md), [continuidade e bloqueios](docs/CONTINUITY-HML.md).

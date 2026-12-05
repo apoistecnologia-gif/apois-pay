@@ -49,3 +49,6 @@ Sem custódia, sem comissão por corrida ou entrega, mensalidades separadas, sem
 ## 0.8
 - Cadastro financeiro fictício versionado e modo estrito opcional, central de casos com ações imutáveis, relatórios consolidados, painel de consulta. Ver HML-0.8.md.
 - Próximos: identidade administrativa individual, trilha por operador, homologação PSP externa, plano de segurança e continuidade e integração de ambiente real HML.
+
+## 0.9
+- Operadores individuais HML, TOTP com replay persistente, auditoria por ator, gestão fictícia no painel e plano de continuidade. Ver HML-0.9.md e CONTINUITY-HML.md.

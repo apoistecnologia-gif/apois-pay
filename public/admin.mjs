@@ -1,5 +1,5 @@
 const el=id=>document.getElementById(id);
-let key='',items=[],cursor='',generation=0,detailGeneration=0,selected='',reportCursor='',adjustmentCursor='',reviewCursor='',recipientCursor='';
+let key='',items=[],cursor='',generation=0,detailGeneration=0,selected='',reportCursor='',adjustmentCursor='',reviewCursor='',recipientCursor='',operator=null,pendingAction=null;
 const money=c=>new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL'}).format(c/100);
 const labels={queued:'Na fila',pending:'Pendente',settled:'Liquidado simulado',failed:'Falha',manual_review:'Revisão manual',not_reported:'Sem relatório',matched_simulated:'Correspondente (simulado)',matched:'Correspondente',divergent:'Divergente'};
 const kinds={ride:'Corrida',delivery:'Entrega',subscription:'Mensalidade'};
@@ -19,14 +19,26 @@ function renderMonitoring(data){
   }
   el('monitorStatus').textContent='Fila: '+data.queue.pending+' · Revisões de relatório: '+data.reportReviewOperations+' · Ajustes: '+data.adjustmentCount+(data.queue.oldestCreatedAt?' · Mais antiga: '+data.queue.oldestCreatedAt:'');
 }
+function canManage(){return operator?.individual===true&&operator.role==='admin';}
+function actionButton(tr,label,fn){const td=document.createElement('td'),b=document.createElement('button');b.className='secondary small';b.textContent=label;b.addEventListener('click',fn);td.append(b);tr.append(td);return td;}
+function stageAction(title,description,path,data){if(!canManage())return;pendingAction={path,data};el('actionTitle').textContent=title;el('actionDescription').textContent=description;el('actionStatus').textContent='';el('confirmAction').disabled=false;el('adminAction').hidden=false;el('adminAction').scrollIntoView({block:'nearest'});}
+function cancelAction(){pendingAction=null;el('adminAction').hidden=true;el('actionStatus').textContent='';}
 function renderReview(data,append=false){
   if(!append)el('reviewRows').replaceChildren();
-  for(const r of data.items){const tr=document.createElement('tr');for(const v of [r.reference,r.reasons.map(x=>reasons[x]??x).join(' · '),r.lastReview?(r.lastReview.action==='acknowledged'?'Ciência registrada':'Encaminhado'):'Sem ação'])cell(tr,v);const td=document.createElement('td'),b=document.createElement('button');b.className='secondary small';b.textContent='Ver';b.addEventListener('click',()=>details(r.id));td.append(b);tr.append(td);el('reviewRows').append(tr);}
+  for(const r of data.items){const tr=document.createElement('tr');for(const v of [r.reference,r.reasons.map(x=>reasons[x]??x).join(' · '),r.lastReview?(r.lastReview.action==='acknowledged'?'Ciência registrada':'Encaminhado'):'Sem ação'])cell(tr,v);const td=document.createElement('td'),b=document.createElement('button');b.className='secondary small';b.textContent='Ver';b.addEventListener('click',()=>details(r.id));td.append(b);tr.append(td);if(canManage()){
+    const action=actionButton(tr,'Registrar ciência',()=>stageAction('Registrar ciência','Ocorrência '+r.reference+' · não encerra a divergência','/v1/review-cases/'+encodeURIComponent(r.id)+'/actions',{reviewId:'hml-review-'+crypto.randomUUID(),action:'acknowledged',reason:r.reasons.includes('payment_failed')?'failure_seen':r.reasons.includes('financial_manual_review')?'adjustment_seen':'evidence_seen'}));
+    const b=document.createElement('button');b.className='secondary small';b.textContent='Encaminhar';b.addEventListener('click',()=>stageAction('Encaminhar revisão','Ocorrência '+r.reference+' · sem alterar o estado financeiro','/v1/review-cases/'+encodeURIComponent(r.id)+'/actions',{reviewId:'hml-review-'+crypto.randomUUID(),action:'escalated',reason:'provider_confirmation_required'}));action.append(b);
+  }el('reviewRows').append(tr);}
   reviewCursor=data.items.at(-1)?.id??'';el('nextReview').disabled=data.items.length!==100;el('reviewStatus').textContent=el('reviewRows').children.length+' ocorrência(s) exibida(s) · ciência não resolve divergência';
 }
 function renderRecipients(data,append=false){
   if(!append)el('recipientRows').replaceChildren();
-  for(const r of data.items){const tr=document.createElement('tr');for(const v of [r.recipientId,roleLabels[r.role]??r.role,r.active?'Ativo':'Inativo',r.profile?(profileLabels[r.profile.status]+' · v'+r.profile.version):'Sem perfil',r.eligible?'Elegível':'Bloqueado'])cell(tr,v);el('recipientRows').append(tr);}
+  for(const r of data.items){const tr=document.createElement('tr');for(const v of [r.recipientId,roleLabels[r.role]??r.role,r.active?'Ativo':'Inativo',r.profile?(profileLabels[r.profile.status]+' · v'+r.profile.version):'Sem perfil',r.eligible?'Elegível':'Bloqueado'])cell(tr,v);if(canManage()){
+    if(!r.recipientId.startsWith('hml-'))cell(tr,'Somente HML');else{
+      const next=!r.profile||r.profile.status==='suspended'?{status:'pending',reason:r.profile?'reassessment':'initial_review'}:r.profile.status==='pending'?{status:'approved',reason:'fixture_verified'}:{status:'suspended',reason:'administrative_hold'};
+      if(next.status==='approved'&&!r.active)cell(tr,'Inativo');else actionButton(tr,({pending:'Iniciar análise',approved:'Aprovar HML',suspended:'Suspender'})[next.status],()=>stageAction('Alterar habilitação fictícia',r.recipientId+' · '+profileLabels[next.status],'/v1/recipient-finance',{recipientId:r.recipientId,version:(r.profile?.version??0)+1,...next}));
+    }
+  }el('recipientRows').append(tr);}
   recipientCursor=data.items.at(-1)?.recipientId??'';el('nextRecipient').disabled=data.items.length!==100;el('recipientStatus').textContent=el('recipientRows').children.length+' recebedor(es) exibido(s)';
 }
 function cell(tr,value){const td=document.createElement('td');td.textContent=value;tr.append(td);}
@@ -48,15 +60,15 @@ function render(){
 }
 function closeDetail(){el('ledgerRows').replaceChildren();el('ledgerSummary').textContent='';el('exportLedger').disabled=true;detailGeneration++;selected='';reportCursor='';adjustmentCursor='';el('adjustments').replaceChildren();el('adjustmentSummary').textContent='';el('moreAdjustments').disabled=true;el('detail').hidden=true;el('allocations').replaceChildren();el('reports').replaceChildren();}
 function disconnect(message='Não conectado'){
-  const old=key;generation++;key='';items=[];cursor='';el('token').value='';el('otp').value='';el('status').textContent=message;closeDetail();el('monitorKinds').replaceChildren();el('monitorStatus').textContent='Conecte-se para consultar.';el('reviewRows').replaceChildren();el('recipientRows').replaceChildren();reviewCursor='';recipientCursor='';el('reviewStatus').textContent='Conecte-se para consultar.';el('recipientStatus').textContent='Conecte-se para consultar.';el('nextReview').disabled=true;el('nextRecipient').disabled=true;el('exportConsolidated').disabled=true;render();
+  const old=key;generation++;key='';operator=null;cancelAction();el('identity').textContent='';el('reviewActionHeading').hidden=true;el('recipientActionHeading').hidden=true;items=[];cursor='';el('token').value='';el('otp').value='';el('status').textContent=message;closeDetail();el('monitorKinds').replaceChildren();el('monitorStatus').textContent='Conecte-se para consultar.';el('reviewRows').replaceChildren();el('recipientRows').replaceChildren();reviewCursor='';recipientCursor='';el('reviewStatus').textContent='Conecte-se para consultar.';el('recipientStatus').textContent='Conecte-se para consultar.';el('nextReview').disabled=true;el('nextRecipient').disabled=true;el('exportConsolidated').disabled=true;render();
   if(old.startsWith('session_'))request('/v1/admin/session',{method:'DELETE'},old).catch(()=>{});
 }
 async function load(after=''){
   const run=++generation;closeDetail();
   try{
-    const [data,monitor,reviews,recipients]=await Promise.all([request('/v1/overview?after='+encodeURIComponent(after)),request('/v1/monitoring'),request('/v1/review-cases'),request('/v1/recipient-finance')]);
+    const [data,monitor,reviews,recipients,identity]=await Promise.all([request('/v1/overview?after='+encodeURIComponent(after)),request('/v1/monitoring'),request('/v1/review-cases'),request('/v1/recipient-finance'),request('/v1/admin/whoami')]);
     if(run!==generation)return;
-    renderMonitoring(monitor);renderReview(reviews);renderRecipients(recipients);el('exportConsolidated').disabled=false;items=data.items;cursor=items.at(-1)?.id??'';el('status').textContent='Conectado · somente leitura';render();
+    operator=identity;el('identity').textContent=identity.individual?identity.operatorId+' · '+(identity.role==='admin'?'Administrador individual':'Auditor individual'):'Acesso legado · consulta';el('reviewActionHeading').hidden=!canManage();el('recipientActionHeading').hidden=!canManage();renderMonitoring(monitor);renderReview(reviews);renderRecipients(recipients);el('exportConsolidated').disabled=false;items=data.items;cursor=items.at(-1)?.id??'';el('status').textContent=canManage()?'Conectado · gestão fictícia':'Conectado · somente leitura';render();
   }catch{if(run===generation)disconnect('Não foi possível consultar. Verifique o acesso.');}
 }
 async function connect(){
@@ -134,4 +146,14 @@ el('exportConsolidated').addEventListener('click',async()=>{
  if(!res.ok)throw new Error('Exportação recusada');const blob=await res.blob();if(run!==generation)return;
  const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='apois-pay-hml-consolidated.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
  }catch{if(run===generation)el('monitorStatus').textContent='Falha na exportação consolidada.';}
+});
+
+el('cancelAction').addEventListener('click',cancelAction);
+el('confirmAction').addEventListener('click',async()=>{
+ if(!canManage()||!pendingAction)return;
+ const action=pendingAction,run=generation;el('confirmAction').disabled=true;
+ try{
+   await request(action.path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(action.data)});
+   if(run!==generation)return;cancelAction();await load();
+ }catch{if(run===generation){el('actionStatus').textContent='Não foi possível concluir. Atualize antes de tentar novamente.';el('confirmAction').disabled=false;}}
 });
