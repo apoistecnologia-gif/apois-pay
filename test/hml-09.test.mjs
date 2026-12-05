@@ -63,3 +63,23 @@ test('MFA individual: concorrência consome passo uma única vez e limita tentat
   assert.ok((await a.issue('Bearer '+admin.token,otp)).retry>0);
  }finally{s.close();}
 });
+
+test('C6 tarifas documentais: RBAC, ausência de efeitos financeiros e validação estrita',async t=>{
+ const s=openStore(':memory:'),rides='test-rides-'+'r'.repeat(40);const server=makeServer({store:s,tokens:{rides},operators:[admin,auditor],strict:true,loginLimit:10});
+ server.listen(0,'127.0.0.1');await once(server,'listening');t.after(async()=>{await new Promise(resolve=>server.close(resolve));s.close();});
+ const root='http://127.0.0.1:'+server.address().port,base='/v1/providers/c6bank/';
+ const req=(path,token,method='GET',data)=>fetch(root+path,{method,headers:{Authorization:'Bearer '+token,...(data?{'Content-Type':'application/json'}:{})},...(data?{body:JSON.stringify(data)}:{})});
+ const login=await req('/v1/admin/session',auditor.token,'POST',{code:code(auditor)});assert.equal(login.status,200);const session=(await login.json()).token;
+ assert.equal((await req(base+'fees-example',rides)).status,403);
+ assert.equal((await req(base+'fees-example',auditor.token)).status,401);
+ const example=await (await req(base+'fees-example',session)).json();
+ assert.equal(example.monetaryUnit,'unconfirmed');assert.equal(example.bankAuthenticated,false);assert.equal(example.commercialQuote,false);assert.equal(example.rows.length,2);assert.equal(example.pix.feePercentage,'0');
+ const scenario={row:0,feePercentage:'5',feeAmount:'50'};
+ const result=await req(base+'fees-compare',session,'POST',scenario);assert.equal(result.status,200);const data=await result.json();assert.equal(data.feePercentageOrder,-1);assert.equal(data.feeAmountOrder,-1);assert.equal(data.contracted,false);
+ for(const invalid of [{...scenario,row:'0'},{...scenario,row:2},{...scenario,feeAmount:'-1'},{...scenario,feePercentage:'101'},{...scenario,provider:'live'},{...scenario,feeAmount:'1e3'}])assert.equal((await req(base+'fees-compare',session,'POST',invalid)).status,400);
+ assert.equal((await req(base+'fees-compare',rides,'POST',scenario)).status,403);
+ assert.equal((await req(base+'test-local',session,'POST',{code:'AT_01',attemptId:'hml-audit-denied'})).status,403);
+ assert.equal((await req(base+'subscriptions',session,'POST',{reference:'hml-denied'})).status,403);
+ assert.equal(s.listC6Attempts().length,0);assert.equal(s.listC6Subscriptions().length,0);assert.equal(s.overview().length,0);
+ assert.equal((await req('/v1/admin/session',session,'DELETE')).status,200);assert.equal((await req(base+'fees-example',session)).status,401);
+});
