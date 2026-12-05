@@ -61,6 +61,7 @@ try{
   await rpc('Emulation.setDeviceMetricsOverride',{width:1280,height:900,deviceScaleFactor:1,mobile:false});
   await rpc('Page.navigate',{url:root+'/admin'});
   await until(()=>evaluate("document.readyState==='complete'&&!!document.getElementById('monitorKinds')"));
+  await capture('00-login-desktop');
   async function login(user){const otp=totpAt(user.totpHex,Math.floor(Date.now()/30000));await evaluate("document.getElementById('token').value="+JSON.stringify(user.token)+";document.getElementById('otp').value="+JSON.stringify(otp)+";document.getElementById('connect').click();true");}
   await login(auditor);
   await until(()=>evaluate("document.getElementById('monitorKinds').children.length===3&&document.getElementById('rows').children.length===1"));
@@ -73,7 +74,8 @@ try{
   await evaluate("document.getElementById('navToggle').click();true");assert.ok(await evaluate("document.getElementById('shell').classList.contains('collapsed')&&document.getElementById('navToggle').getAttribute('aria-expanded')==='false'"));
   await evaluate("document.getElementById('navToggle').click();document.querySelector('[data-kind=delivery]').click();true");assert.equal(await evaluate("document.getElementById('rows').children.length"),0);
   await evaluate("document.querySelector('[data-kind=ride]').click();true");assert.equal(await evaluate("document.getElementById('rows').children.length"),1);
-  await capture('01-auditor-desktop',true);
+  await evaluate('window.scrollTo(0,0);true');await capture('01-auditor-desktop',true);
+  await capture('05-visao-geral-desktop');
   await evaluate("document.querySelector('#rows button').click();true");
   await until(()=>evaluate("document.getElementById('allocations').children.length===1&&document.getElementById('adjustmentSummary').innerText.includes('Estornos')"));
   await until(()=>evaluate("document.getElementById('ledgerRows').children.length===1&&!document.getElementById('exportLedger').disabled"));
@@ -90,7 +92,8 @@ try{
   await until(()=>evaluate("innerWidth===390"));
   assert.ok(await evaluate("document.documentElement.scrollWidth<=innerWidth"));
   assert.ok(await evaluate("!document.getElementById('detail').hidden"));
-  await capture('03-mobile',true);
+  await evaluate('window.scrollTo(0,0);true');await capture('03-mobile',true);
+  await capture('06-mobile-inicio');
   await evaluate("document.getElementById('disconnect').click();true");
   assert.ok(await evaluate("document.getElementById('monitorKinds').children.length===0&&document.getElementById('rows').children.length===0&&document.getElementById('recipientRows').children.length===0&&document.getElementById('detail').hidden"));
   await login(admin);
@@ -114,7 +117,8 @@ try{
   await evaluate("[...document.querySelectorAll('#c6Subscriptions tr')].find(r=>r.textContent.includes('hml-browser-new')).querySelector('button:last-child').click();document.getElementById('subE2e').value='hml-browser-receipt';document.getElementById('subReceipt').click();document.getElementById('confirmAction').click();true");
   await until(()=>evaluate("[...document.querySelectorAll('#c6Subscriptions tr')].find(r=>r.textContent.includes('hml-browser-new')).textContent.includes('Correspondente simulado')"));
   assert.equal(store.getC6Subscription(monthly.reference).status,'matched_simulated');assert.equal(store.getC6Subscription(monthly.reference).settled,false);assert.equal(store.monitoring().byKind.subscription.count,0);
-  await capture('04-administrador-desktop',true);
+  await evaluate('window.scrollTo(0,0);true');await capture('04-administrador-desktop',true);
+  await evaluate("document.getElementById('subscriptionsPanel').scrollIntoView();true");await capture('07-mensalidades-desktop');
   await evaluate("document.querySelector('#recipientRows button').click();true");
   assert.ok(await evaluate("!document.getElementById('adminAction').hidden"));
   await evaluate("document.getElementById('cancelAction').click();true");
