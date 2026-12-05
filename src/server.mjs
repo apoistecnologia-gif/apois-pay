@@ -13,6 +13,7 @@ import {providerReadiness} from './provider-readiness.mjs';
 import {c6Readiness} from './c6/readiness.mjs';
 import {catalog as c6Catalog} from './c6/catalog.mjs';
 import {runC6Mock} from './c6/mock.mjs';
+import {c6DocumentFeeExample,compareSyntheticFeeRows} from './c6/fees.mjs';
 import {attemptInput} from './c6/journal.mjs';
 import {readFileSync} from 'node:fs';
 import {pathToFileURL} from 'node:url';
@@ -176,6 +177,15 @@ export function makeServer({store,token,tokens,webhookKey,reportKey,adjustmentKe
         }
       }
       if(m==='GET'&&p==='/v1/providers/c6bank/readiness')return ['admin','auditor'].includes(role)?send(res,200,{...c6Readiness(),mockHistory:await store.c6AttemptSummary()}):denied(res);
+      if(m==='GET'&&p==='/v1/providers/c6bank/fees-example')return ['admin','auditor'].includes(role)?send(res,200,c6DocumentFeeExample()):denied(res);
+      if(m==='POST'&&p==='/v1/providers/c6bank/fees-compare'){
+        if(!['admin','auditor'].includes(role))return denied(res);
+        const input=await body(req);exact(input,['row','feePercentage','feeAmount']);
+        const base=c6DocumentFeeExample().rows[input.row];
+        if(!Number.isInteger(input.row)||input.row<0||!base||typeof input.feePercentage!=='string'||typeof input.feeAmount!=='string'||!/^\d{1,3}(?:\.\d{1,8})?$/.test(input.feePercentage)||Number(input.feePercentage)>100||!/^\d{1,12}(?:\.\d{1,8})?$/.test(input.feeAmount))throw new InputError('Cenário fictício inválido');
+        const scenario={...base,feePercentage:input.feePercentage,feeAmount:input.feeAmount};
+        return send(res,200,{...compareSyntheticFeeRows(base,scenario),monetaryUnit:'unconfirmed',bankAuthenticated:false,amount:c6DocumentFeeExample().amount,base,scenario:{feePercentage:scenario.feePercentage,feeAmount:scenario.feeAmount}});
+      }
       if(m==='GET'&&p==='/v1/providers/c6bank/catalog')return ['admin','auditor'].includes(role)?send(res,200,{items:c6Catalog,mode:'simulation_only'}):denied(res);
       if(m==='POST'&&p==='/v1/providers/c6bank/test-local'){
         if(role!=='admin'||!operator)return denied(res);
