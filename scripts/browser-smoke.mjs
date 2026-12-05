@@ -1,7 +1,7 @@
 // Chromium DevTools smoke test. Only local synthetic data; no external navigation.
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
-import {mkdtempSync,readFileSync,rmSync} from 'node:fs';
+import {mkdtempSync,readFileSync,rmSync,mkdirSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {once} from 'node:events';
@@ -34,6 +34,14 @@ async function evaluate(expression){
   if(r.exceptionDetails)throw new Error('Exceção JavaScript no painel');
   return r.result.value;
 }
+async function capture(name,full=false){
+  if(process.env.APOIS_PAY_CAPTURE_HML!=='true')return;
+  mkdirSync('artifacts/panel-hml',{recursive:true});
+  const metrics=await rpc('Page.getLayoutMetrics');
+  const clip=full?{x:0,y:0,width:metrics.cssContentSize.width,height:metrics.cssContentSize.height,scale:1}:undefined;
+  const image=await rpc('Page.captureScreenshot',{format:'png',captureBeyondViewport:full,...(clip?{clip}:{})});
+  writeFileSync(join('artifacts/panel-hml',name+'.png'),Buffer.from(image.data,'base64'));
+}
 try{
   store.register({id:'hml-browser-driver',role:'driver'});
   store.registerRecipientFinance({recipientId:'hml-browser-driver',version:1,status:'pending',reason:'initial_review'});
@@ -58,10 +66,12 @@ try{
   assert.ok(await evaluate("document.getElementById('monitorKinds').innerText.includes('12,34')"));
   assert.ok(await evaluate("document.getElementById('recipientRows').innerText.includes('Aprovado')&&document.getElementById('reviewRows').children.length===1&&document.getElementById('reviewActionHeading').hidden&&document.getElementById('recipientActionHeading').hidden&&!document.getElementById('exportConsolidated').disabled"));
   assert.ok(await evaluate("document.documentElement.scrollWidth<=innerWidth"));
+  await capture('01-auditor-desktop',true);
   await evaluate("document.querySelector('#rows button').click();true");
   await until(()=>evaluate("document.getElementById('allocations').children.length===1&&document.getElementById('adjustmentSummary').innerText.includes('Estornos')"));
   await until(()=>evaluate("document.getElementById('ledgerRows').children.length===1&&!document.getElementById('exportLedger').disabled"));
   assert.ok(await evaluate("document.getElementById('ledgerRows').innerText.includes('12,34')"));
+  await capture('02-detalhes-financeiros',true);
   await rpc('Page.setDownloadBehavior',{behavior:'allow',downloadPath:dir});
   await evaluate("document.getElementById('exportLedger').click();true");
   const csv=await until(()=>{try{return readFileSync(join(dir,'apois-pay-hml-ledger.csv'),'utf8');}catch{return null;}});
@@ -73,10 +83,14 @@ try{
   await until(()=>evaluate("innerWidth===390"));
   assert.ok(await evaluate("document.documentElement.scrollWidth<=innerWidth"));
   assert.ok(await evaluate("!document.getElementById('detail').hidden"));
+  await capture('03-mobile',true);
   await evaluate("document.getElementById('disconnect').click();true");
   assert.ok(await evaluate("document.getElementById('monitorKinds').children.length===0&&document.getElementById('rows').children.length===0&&document.getElementById('recipientRows').children.length===0&&document.getElementById('detail').hidden"));
   await login(admin);
   await until(()=>evaluate("document.getElementById('identity').innerText.includes('Administrador individual')&&!!document.querySelector('#recipientRows button')"));
+  await rpc('Emulation.setDeviceMetricsOverride',{width:1280,height:900,deviceScaleFactor:1,mobile:false});
+  await until(()=>evaluate('innerWidth===1280'));
+  await capture('04-administrador-desktop',true);
   await evaluate("document.querySelector('#recipientRows button').click();true");
   assert.ok(await evaluate("!document.getElementById('adminAction').hidden"));
   await evaluate("document.getElementById('cancelAction').click();true");

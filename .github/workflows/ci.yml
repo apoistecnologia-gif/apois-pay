@@ -99,3 +99,12 @@ jobs:
           node-version: 24
       - run: google-chrome --version
       - run: node scripts/browser-smoke.mjs
+        env:
+          APOIS_PAY_CAPTURE_HML: 'true'
+      - name: Capturas do painel real de homologação
+        uses: actions/upload-artifact@v4
+        with:
+          name: APOIS-PAY-painel-HML
+          path: artifacts/panel-hml/*.png
+          if-no-files-found: error
+          retention-days: 14
