@@ -1,1 +1,1 @@
-2026-12-08: proprietário confirmou cadastro de segredos; executar somente preflight offline AT_01. Nenhuma chamada bancária autorizada por este arquivo.
+2026-12-08: executar AT_01 sandbox exclusivamente conforme OpenAPI Autenticação 1.1.3 recebido do proprietário; nenhuma transação financeira.
