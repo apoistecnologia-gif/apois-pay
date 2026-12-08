@@ -74,14 +74,30 @@ def fill_at01(template, evidence, output):
             ps=direct(cell,"p")
             if not ps: raise ValueError("Célula sem parágrafo")
             p=ps[0]
-            rs=direct(p,"r")
-            r=rs[0] if rs else doc.createElementNS(NS["w"],"w:r")
-            if not rs:p.appendChild(r)
-            ts=direct(r,"t")
-            t=ts[0] if ts else doc.createElementNS(NS["w"],"w:t")
-            if not ts:r.appendChild(t)
-            if any(x.nodeType==x.TEXT_NODE and x.data.strip() for x in t.childNodes):raise ValueError("Célula não vazia")
+            # Empty legacy FORMTEXT placeholders are not plain runs. Replace only
+            # the contents of the two verified result paragraphs, retaining cell/table properties.
+            for child in list(p.childNodes):
+                if child.nodeType!=child.ELEMENT_NODE or child.namespaceURI!=NS["w"] or child.localName!="pPr":
+                    p.removeChild(child)
+            pp=direct(p,"pPr")
+            if pp:
+                spacing=direct(pp[0],"spacing")
+                if spacing:
+                    for k,v in [("line","240"),("lineRule","auto"),("after","0")]:
+                        spacing[0].setAttributeNS(NS["w"],"w:"+k,v)
+            r=doc.createElementNS(NS["w"],"w:r")
+            rp=doc.createElementNS(NS["w"],"w:rPr")
+            fonts=doc.createElementNS(NS["w"],"w:rFonts")
+            for k in ("ascii","hAnsi"):fonts.setAttributeNS(NS["w"],"w:"+k,"Arial")
+            rp.appendChild(fonts)
+            sz=doc.createElementNS(NS["w"],"w:sz")
+            sz.setAttributeNS(NS["w"],"w:val","16" if i else "24")
+            rp.appendChild(sz)
+            r.appendChild(rp)
+            t=doc.createElementNS(NS["w"],"w:t")
             t.appendChild(doc.createTextNode(value))
+            r.appendChild(t)
+            p.appendChild(r)
         with zipfile.ZipFile(output,"x") as dst:
             for item in src.infolist():
                 dst.writestr(item,doc.toxml(encoding="utf-8") if item.filename=="word/document.xml" else src.read(item.filename))
