@@ -41,7 +41,7 @@ schedulepayments.read schedulepayments.write checkout.read checkout.write checko
 statement.read pix.read pix.write payloadlocation.read payloadlocation.write lotecobv.read lotecobv.write
 cob.read cob.write cobv.read cobv.write receivable.read rec.read rec.write solicrec.read solicrec.write
 cobr.read cobr.write recpayload.read recpayload.write payloadlocationrec.read payloadlocationrec.write
-v2.bankslip.read v2.bankslip.write v2.bankslip.pix.write
+v2.bankslip.read v2.bankslip.write v2.bankslip.pix.write bankslip.read bankslip.write webhook.read webhook.write
 """.split())
 
 def validate_at01(e):
