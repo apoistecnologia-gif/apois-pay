@@ -1,6 +1,9 @@
 // Laboratory loopback only. Signed synthetic identities, no real sessions, banks or app deployment.
 import {createServer} from 'node:http';
 import {createPublicKey,verify} from 'node:crypto';
+import {readFileSync} from 'node:fs';
+import {adminDecision} from './direct-compensation-admin.mjs';
+const assets=new Map([['/hml/admin',['text/html; charset=utf-8','./compensation-admin.html']],['/hml/admin.js',['text/javascript; charset=utf-8','./compensation-admin-ui.mjs']],['/hml/admin.css',['text/css; charset=utf-8','./compensation-admin.css']]].map(([p,[type,file]])=>[p,[type,readFileSync(new URL(file,import.meta.url))]]));
 const id=v=>typeof v==='string'&&/^hml-[A-Za-z0-9_-]{1,80}$/.test(v);
 const check=(v,m)=>{if(!v)throw Error(m);};
 function decode(s){check(/^[A-Za-z0-9_-]+$/.test(s),'JWT');const b=Buffer.from(s,'base64url');check(b.toString('base64url')===s,'JWT');const v=JSON.parse(b.toString('utf8'));check(v&&typeof v==='object'&&!Array.isArray(v),'JWT');return v;}
@@ -8,7 +11,7 @@ const exact=(o,keys)=>o&&typeof o==='object'&&!Array.isArray(o)&&Object.keys(o).
 export function makeCompensationGateway({mode,store,publicKey,actors,clock=Date.now}={}){
  check(mode==='simulation_only'&&store&&typeof clock==='function'&&typeof store.recordDecision==='function','Somente HML');
  const key=createPublicKey(publicKey);check(key.asymmetricKeyType==='rsa'&&key.asymmetricKeyDetails.modulusLength>=2048,'Chave HML inválida');
- const map=new Map(Object.entries(actors??{}));for(const [sub,role] of map)check(id(sub)&&['passenger','driver','reviewer'].includes(role)&&(role==='reviewer'?sub==='hml-reviewer':sub!=='hml-reviewer'&&sub!=='hml-system'),'Ator HML inválido');
+ const map=new Map(Object.entries(actors??{}));for(const [sub,role] of map)check(id(sub)&&['passenger','driver','reviewer','auditor'].includes(role)&&(role==='reviewer'?sub==='hml-reviewer':role==='auditor'?sub==='hml-auditor':!['hml-reviewer','hml-auditor','hml-system'].includes(sub)),'Ator HML inválido');
  function auth(h){
   try{
    if(typeof h!=='string'||h.length>4096||!h.startsWith('Bearer '))return null;
@@ -25,7 +28,27 @@ export function makeCompensationGateway({mode,store,publicKey,actors,clock=Date.
  const server=createServer({requestTimeout:5000,headersTimeout:5000,maxHeaderSize:8192},async(req,res)=>{
   try{
    if(req.socket.remoteAddress!=='127.0.0.1')return send(res,403,{error:'local_only'});
+   const raw=req.url??'';
+   if(req.headers.host!=='127.0.0.1:'+server.address().port)return send(res,403,{error:'host_denied'});
+   if(req.method==='GET'&&assets.has(raw)){const [type,data]=assets.get(raw);res.writeHead(200,{'Content-Type':type,'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','Content-Security-Policy':"default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"});return res.end(data);}
    const ctx=auth(req.headers.authorization);if(!ctx)return send(res,401,{error:'unauthorized'});
+   if(raw.startsWith('/hml/admin/')){
+    if(!['reviewer','auditor'].includes(ctx.role))return send(res,403,{error:'forbidden'});
+    const u=new URL(raw,'http://127.0.0.1'),q={};for(const [k,v] of u.searchParams){check(!Object.hasOwn(q,k)&&['status','reason','after','limit','kind'].includes(k),'Filtro inválido');q[k]=k==='limit'&&/^\d{1,3}$/.test(v)?Number(v):v;}
+    const m=/^\/hml\/admin\/cases\/(hml-[A-Za-z0-9_-]{1,80})(?:\/(history|decisions))?$/.exec(u.pathname);
+    if(req.method==='GET'){
+     check(!req.headers['transfer-encoding']&&Number(req.headers['content-length']??0)===0,'Formato');
+     if(u.pathname==='/hml/admin/cases')return send(res,200,{...await store.adminList(q,ctx),canReview:ctx.role==='reviewer'});
+     if(m&&!m[2]&&!Object.keys(q).length)return send(res,200,await store.adminRead(m[1],ctx));
+     if(m?.[2]==='history')return send(res,200,await store.adminHistory(m[1],q,ctx));
+    }
+    if(req.method==='POST'&&m?.[2]==='decisions'&&!Object.keys(q).length){
+     if(ctx.role!=='reviewer')return send(res,403,{error:'forbidden'});
+     const d=await body(req),o=await store.adminRead(m[1],ctx);
+     return send(res,200,await store.recordDecision(m[1],adminDecision(o,d),ctx));
+    }
+    return send(res,404,{error:'not_found'});
+   }
    const path=req.url??'',m=/^\/hml\/compensations\/(hml-[A-Za-z0-9_-]{1,80})(?:\/(pix|events))?$/.exec(path);
    if(req.method==='GET'){
     if(req.headers['transfer-encoding']||Number(req.headers['content-length']??0)!==0)return send(res,400,{error:'invalid_request'});

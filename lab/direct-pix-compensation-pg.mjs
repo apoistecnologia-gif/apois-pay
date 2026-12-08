@@ -2,6 +2,7 @@
 import {Pool} from 'pg';
 import {createHash} from 'node:crypto';
 import {isReview,validateDecision,assertCurrentDecision,decisionContext,sameDecision} from './direct-compensation-decisions.mjs';
+import {adminAuth,pageOptions,page,caseView,eventView,decisionView,evidenceReference} from './direct-compensation-admin.mjs';
 import {openCompensationLab,defaultPolicy,validatedPolicy,applyCompensationTransition,syntheticBrCode} from './direct-pix-compensation.mjs';
 const check=(v,m)=>{if(!v)throw Error(m);};
 const id=v=>typeof v==='string'&&/^hml-[A-Za-z0-9_-]{1,80}$/.test(v);
@@ -27,6 +28,15 @@ export function openPgCompensationLab({mode,password,policy=defaultPolicy}={}){
  payment:(ride,ctx)=>tx(async c=>{const o=await get(c,ride);authorize(o,ctx);check(ctx.role==='passenger'&&o.status==='PENDING','Pix indisponível');return {mode,amountCents:o.amountCents,txid:o.txid,brCode:syntheticBrCode(o),payable:false,bankVerified:false};}),
  admission:(passenger,ctx)=>tx(async c=>{authorize({passengerId:passenger},ctx);check(ctx.role==='passenger'&&id(passenger),'Ator não autorizado');const rows=(await c.query('SELECT data FROM '+table+' WHERE passenger_id=$1',[passenger])).rows.map(x=>x.data.status);return {allowed:!rows.includes('PENDING'),pendingCount:rows.filter(x=>x==='PENDING').length,reviewCount:rows.filter(x=>['PAYMENT_REPORTED','DISPUTED','REVIEW_REQUIRED'].includes(x)).length};}),
  reviewQueue:ctx=>tx(async c=>{check(ctx?.mode===mode&&ctx.role==='reviewer'&&ctx.actorId==='hml-reviewer'&&Number.isSafeInteger(ctx.now)&&ctx.now>=0,'Ator não autorizado');return (await c.query("SELECT data FROM "+table+" WHERE data->>'status' IN ('PAYMENT_REPORTED','DISPUTED','REVIEW_REQUIRED') ORDER BY (data->>'createdAt')::bigint,ride_id LIMIT 100")).rows.map(x=>safe(x.data));}),
+ adminList:(q,ctx)=>tx(async c=>{adminAuth(ctx);const {after,limit,status,reason}=pageOptions(q);
+  const rows=(await c.query("SELECT data FROM "+table+" WHERE ride_id>$1 AND ($2='' OR data->>'status'=$2) AND ($3='' OR data->>'reason'=$3) ORDER BY ride_id LIMIT $4",[after,status,reason,limit+1])).rows;
+  return page(rows.map(x=>caseView(x.data)),limit,'rideId');
+ }),
+ adminRead:(ride,ctx)=>tx(async c=>{adminAuth(ctx);return caseView(await get(c,ride));}),
+ adminHistory:(ride,q,ctx)=>tx(async c=>{adminAuth(ctx);await get(c,ride);const {after,limit,kind}=pageOptions(q,true);
+  if(kind==='events'){const rows=(await c.query('SELECT event_id,result FROM '+events+' WHERE ride_id=$1 AND event_id>$2 ORDER BY event_id LIMIT $3',[ride,after,limit+1])).rows;return page(rows.map(x=>eventView(x.event_id,x.result)),limit,'eventId');}
+  const rows=(await c.query('SELECT d.data,c.event_id FROM '+decisions+' d LEFT JOIN '+consumptions+' c USING(decision_id) WHERE d.ride_id=$1 AND d.decision_id>$2 ORDER BY d.decision_id LIMIT $3',[ride,after,limit+1])).rows;return page(rows.map(x=>decisionView(x.data,x.event_id)),limit,'decisionId');
+ }),
  recordDecision:(ride,d,ctx)=>tx(async c=>{
   const o=await get(c,ride,true);authorize(o,ctx);const v=validateDecision(ride,d,ctx,o);
   // Stable JSON ordering for equality independent of jsonb key ordering.

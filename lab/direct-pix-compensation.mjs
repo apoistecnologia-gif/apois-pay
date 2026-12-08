@@ -3,6 +3,7 @@
 import {DatabaseSync} from 'node:sqlite';
 import {createHash} from 'node:crypto';
 import {isReview,validateDecision,assertCurrentDecision,decisionContext,sameDecision} from './direct-compensation-decisions.mjs';
+import {adminAuth,pageOptions,page,caseView,eventView,decisionView,evidenceReference} from './direct-compensation-admin.mjs';
 const check=(x,m)=>{if(!x)throw Error(m);};
 const id=x=>typeof x==='string'&&/^hml-[A-Za-z0-9_-]{1,80}$/.test(x);
 const int=(x,max=Number.MAX_SAFE_INTEGER)=>Number.isSafeInteger(x)&&x>=0&&x<=max;
@@ -72,7 +73,7 @@ export function openCompensationLab({mode,path=':memory:',policy=defaultPolicy}=
    const old=db.prepare('SELECT snapshot_hash,data FROM obligations WHERE ride_id=?').get(snapshot.rideId);
    if(old){check(old.snapshot_hash===fp,'Conflito de cancelamento; revisão necessária');return publicView(JSON.parse(old.data));}
    const txid='APOIS'+hash(snapshot.rideId).slice(0,20).toUpperCase();
-   const o={mode,rideId:snapshot.rideId,passengerId:snapshot.passengerId,driverId:snapshot.driverId,txid,amountCents:q.amountCents,reason:q.reason,policyVersion:p.version,key:q.amountCents?snapshot.key:null,keyVersion:q.amountCents?snapshot.keyVersion:null,status:q.amountCents?'PENDING':q.reason==='PAYMENT_REVIEW'?'REVIEW_REQUIRED':'WAIVED',custody:false,bankVerified:false,commissionCents:0,createdAt:ctx.now,updatedAt:ctx.now,reviewDueAt:null,paymentEverReported:false,caseVersion:0};
+   const o={mode,rideId:snapshot.rideId,passengerId:snapshot.passengerId,driverId:snapshot.driverId,txid,amountCents:q.amountCents,reason:q.reason,policyVersion:p.version,key:q.amountCents?snapshot.key:null,keyVersion:q.amountCents?snapshot.keyVersion:null,status:q.amountCents?'PENDING':q.reason==='PAYMENT_REVIEW'?'REVIEW_REQUIRED':'WAIVED',custody:false,bankVerified:false,commissionCents:0,createdAt:ctx.now,updatedAt:ctx.now,reviewDueAt:null,paymentEverReported:false,caseVersion:0,evidenceRef:evidenceReference(snapshot)};
    db.prepare('INSERT INTO obligations VALUES (?,?,?,?,?,?)').run(o.rideId,o.passengerId,o.driverId,txid,fp,JSON.stringify(o));return publicView(o);
   });
  },
@@ -87,6 +88,15 @@ export function openCompensationLab({mode,path=':memory:',policy=defaultPolicy}=
  reviewQueue(ctx){
   check(ctx?.mode===mode&&ctx.role==='reviewer'&&ctx.actorId==='hml-reviewer'&&int(ctx.now),'Ator não autorizado');
   return db.prepare("SELECT data FROM obligations WHERE json_extract(data,'$.status') IN ('PAYMENT_REPORTED','DISPUTED','REVIEW_REQUIRED') ORDER BY json_extract(data,'$.createdAt'),ride_id LIMIT 100").all().map(x=>publicView(JSON.parse(x.data)));
+ },
+ adminList(q,ctx){adminAuth(ctx);const {after,limit,status,reason}=pageOptions(q);
+  const rows=db.prepare("SELECT data FROM obligations WHERE ride_id>? AND (?='' OR json_extract(data,'$.status')=?) AND (?='' OR json_extract(data,'$.reason')=?) ORDER BY ride_id LIMIT ?").all(after,status,status,reason,reason,limit+1);
+  return page(rows.map(x=>caseView(JSON.parse(x.data))),limit,'rideId');
+ },
+ adminRead(ride,ctx){adminAuth(ctx);const o=get(ride);check(o,'Não encontrado');return caseView(o);},
+ adminHistory(ride,q,ctx){adminAuth(ctx);check(get(ride),'Não encontrado');const {after,limit,kind}=pageOptions(q,true);
+  if(kind==='events'){const rows=db.prepare('SELECT event_id,data FROM events WHERE ride_id=? AND event_id>? ORDER BY event_id LIMIT ?').all(ride,after,limit+1);return page(rows.map(x=>eventView(x.event_id,JSON.parse(x.data))),limit,'eventId');}
+  const rows=db.prepare('SELECT d.data,c.event_id FROM admin_decisions d LEFT JOIN admin_decision_consumptions c USING(decision_id) WHERE d.ride_id=? AND d.decision_id>? ORDER BY d.decision_id LIMIT ?').all(ride,after,limit+1);return page(rows.map(x=>decisionView(JSON.parse(x.data),x.event_id)),limit,'decisionId');
  },
  recordDecision(rideId,d,ctx){return transaction(()=>{
    const o=get(rideId);check(o,'Não encontrado');authorize(ctx,o);

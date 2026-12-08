@@ -115,6 +115,9 @@ jobs:
       - run: node scripts/browser-smoke.mjs
         env:
           APOIS_PAY_CAPTURE_HML: 'true'
+      - run: node scripts/compensation-browser-smoke.mjs
+        env:
+          APOIS_PAY_CAPTURE_HML: 'true'
       - name: Capturas do painel real de homologação
         uses: actions/upload-artifact@v4
         with:

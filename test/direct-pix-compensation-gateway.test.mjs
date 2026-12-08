@@ -7,7 +7,7 @@ async function scenario(store,tag){
  const ride='hml-gateway-'+tag,passenger='hml-p-'+tag,driver='hml-d-'+tag;
  const snapshot={rideId:ride,passengerId:passenger,driverId:driver,fareCents:2000,reason:'PASSENGER_CANCEL',phase:'APPROACHING',paymentStatus:'UNPAID_CONFIRMED',acceptedAt:0,cancelledAt:now,policyVersion:'hml-v1',policyDisclosed:true,key:'driver@example.invalid',keyVersion:'hml-key',keyOwnerId:driver,keyVerified:true,evidence:{evidenceId:'hml-evidence',rideId:ride,driverId:driver,verified:true,routeConsistent:true,noDriverFault:true,distanceM:2400,travelMs:240000,observedAt:now}};
  await store.issue(snapshot,ctx);
- const gateway=makeCompensationGateway({mode:'simulation_only',store,publicKey:pem,clock:()=>now,actors:{[passenger]:'passenger',[driver]:'driver','hml-other':'passenger','hml-reviewer':'reviewer'}});
+ const gateway=makeCompensationGateway({mode:'simulation_only',store,publicKey:pem,clock:()=>now,actors:{[passenger]:'passenger',[driver]:'driver','hml-other':'passenger','hml-reviewer':'reviewer','hml-auditor':'auditor'}});
  try{
   const origin=await gateway.start(),base='/hml/compensations/'+ride;
   const req=async(path,sub,e,override={})=>{const res=await fetch(origin+path,{method:e?'POST':'GET',headers:{...(sub?{Authorization:'Bearer '+token(sub,override)}:{}),...(e?{'Content-Type':'application/json'}:{})},...(e?{body:JSON.stringify(e)}:{})});return {status:res.status,data:await res.json()};};
@@ -22,7 +22,18 @@ async function scenario(store,tag){
   assert.equal((await req('/hml/admission',passenger)).data.allowed,true);
   assert.equal((await req('/hml/reviews','hml-reviewer')).data.some(x=>x.rideId===ride&&x.key===undefined),true);
   assert.equal((await req(base+'/events','hml-reviewer',event('REVIEW_UPHOLD',{decisionId:'hml-no'}))).status,409);
-  const uphold=await decision('REVIEW_UPHOLD',1,'uphold');
+  const admin='/hml/admin/cases',detail=admin+'/'+ride;
+  assert.equal((await req(admin,passenger)).status,403);
+  assert.equal((await req(admin,'hml-auditor')).data.canReview,false);
+  assert.equal((await req(admin+'?status=DISPUTED&limit=1','hml-reviewer')).data.items.length,1);
+  assert.equal((await req(admin+'?limit=0','hml-reviewer')).status,409);
+  assert.equal((await req(admin+'?limit=1&limit=2','hml-reviewer')).status,409);
+  const item=(await req(detail,'hml-reviewer')).data;assert.equal(item.evidenceRef,'hml-evidence');assert.equal(item.key,undefined);assert.equal(item.driverId,undefined);
+  const decisionId='hml-'+tag+'-uphold',payload={decisionId,caseVersion:1,type:'REVIEW_UPHOLD',reasonCode:'BILATERAL_REVIEW',paymentUncertain:false};
+  assert.equal((await req(detail+'/decisions','hml-auditor',payload)).status,403);
+  assert.equal((await req(detail+'/decisions','hml-reviewer',{...payload,evidenceIds:['hml-forged']})).status,409);
+  assert.equal((await req(detail+'/decisions','hml-reviewer',payload)).data.evidenceIds[0],'hml-evidence');
+  const uphold=decisionId;
   const stale=await decision('REVIEW_WAIVE',1,'stale');
   const upEvent=event('REVIEW_UPHOLD',{decisionId:uphold});
   assert.equal((await req(base+'/events','hml-reviewer',upEvent)).data.status,'PENDING');
@@ -42,6 +53,12 @@ async function scenario(store,tag){
   const results=await Promise.all([req(base+'/events','hml-reviewer',event('REVIEW_WAIVE',{decisionId:waive})),req(base+'/events','hml-reviewer',event('REVIEW_SETTLED',{decisionId:settle}))]);
   assert.deepEqual(results.map(x=>x.status).sort(),[200,409]);
   assert.equal((await req(base,passenger)).data.caseVersion,5);
+  const journal=await req(detail+'/history?kind=decisions&limit=1','hml-auditor');assert.equal(journal.data.items.length,1);assert.ok(journal.data.next);
+  const second=await req(detail+'/history?kind=decisions&limit=1&after='+journal.data.next,'hml-auditor');assert.notEqual(second.data.items[0].decisionId,journal.data.items[0].decisionId);
+  const all=await req(detail+'/history?kind=decisions','hml-auditor');assert.equal(all.data.items.filter(x=>x.consumedEventId).length,2);
+  assert.equal((await req(detail+'/history?kind=events','hml-reviewer')).data.items.length,5);
+  assert.equal((await req(detail+'/history',passenger)).status,403);
+  const html=await fetch(origin+'/hml/admin');assert.equal(html.status,200);assert.match(html.headers.get('content-security-policy'),/frame-ancestors 'none'/);assert.match(await html.text(),/Central de compensações/);
  }finally{await gateway.close();}
 }
 test('loopback gateway SQLite: auth, actor isolation, strict payload, review, no duplicate payment',async()=>{const store=openCompensationLab({mode:'simulation_only'});try{await scenario(store,'sqlite');}finally{store.close();}});
