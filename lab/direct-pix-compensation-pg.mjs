@@ -20,8 +20,8 @@ export function openPgCompensationLab({mode,password,policy=defaultPolicy}={}){
   // Reuse exact SQLite fixture validation and calculation; ephemeral, no second persistent store.
   const tmp=openCompensationLab({mode,policy:p});let o;try{o=tmp.issue(snapshot,ctx);}finally{tmp.close();}
   const data={...o,key:o.amountCents?snapshot.key:null},fp=hash(snapshot);
-  return tx(async c=>{await c.query('INSERT INTO '+table+'(ride_id,passenger_id,driver_id,txid,fingerprint,amount_cents,data) VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT(ride_id) DO NOTHING',[o.rideId,o.passengerId,o.driverId,o.txid,fp,o.amountCents,JSON.stringify(data)]);
-   const row=(await c.query('SELECT fingerprint,data FROM '+table+' WHERE ride_id=$1 FOR UPDATE',[o.rideId])).rows[0];check(row.fingerprint===fp,'Conflito de cancelamento');return safe(row.data);});
+  return tx(async c=>{await c.query('INSERT INTO '+table+'(ride_id,passenger_id,driver_id,txid,fingerprint,amount_cents,data) VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT DO NOTHING',[o.rideId,o.passengerId,o.driverId,o.txid,fp,o.amountCents,JSON.stringify(data)]);
+   const row=(await c.query('SELECT fingerprint,data FROM '+table+' WHERE ride_id=$1 FOR UPDATE',[o.rideId])).rows[0];check(row&&row.fingerprint===fp,'Conflito de cancelamento ou TXID');return safe(row.data);});
  },
  read:(ride,ctx)=>tx(async c=>{const o=await get(c,ride);authorize(o,ctx);return safe(o);}),
  payment:(ride,ctx)=>tx(async c=>{const o=await get(c,ride);authorize(o,ctx);check(ctx.role==='passenger'&&o.status==='PENDING','Pix indisponível');return {mode,amountCents:o.amountCents,txid:o.txid,brCode:syntheticBrCode(o),payable:false,bankVerified:false};}),
