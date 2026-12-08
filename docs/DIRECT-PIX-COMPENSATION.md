@@ -9,3 +9,6 @@ Política jurídica/municipal e comunicação transparente antes da solicitaçã
 
 ### Correção após primeira CI
 Run 48182528072: teste de rejeição de chave real falhou em Node 22/24 porque a fixture modificava rideId sem atualizar evidência e o cálculo isentava a cobrança antes da validação do destino. Apesar de não emitir Pix nem guardar chave em texto, o laboratório aceitava o snapshot inconsistente. Corrigido para rejeitar qualquer chave não fictícia antes da persistência, inclusive em casos isentos; adicionada regressão de emergência. Sem chamada bancária.
+
+## PostgreSQL descartável HML
+CI anterior 48182684134 4/4. Migration 009 exclusiva banco apois_pay_hml, adapter local loopback PG, mesma transição do SQLite, transações e bloqueio de linha, chave/credor/valor imutáveis no banco, evento append-only, teste de 8 emissões concorrentes, reabertura, confirmação declarada, ACL e backup/restore com contagens. Nenhum banco de produção. Limites: runtime confiável, não RLS individual; admissão não é atomicamente ligada ao despacho; não há telemetria, API, notificações ou confirmação bancária real. A política de contestação ainda requer fluxo de decisão desfavorável e evidências; não ativar. CI nova pendente de validação.

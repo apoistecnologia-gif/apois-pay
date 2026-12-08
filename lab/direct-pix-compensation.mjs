@@ -9,7 +9,7 @@ export const defaultPolicy=Object.freeze({version:'hml-v1',graceMs:120000,waitMs
 const reasons=new Set(['PASSENGER_CANCEL','NO_SHOW','DRIVER_FAULT','PLATFORM_FAULT','SAFETY','FORCE_MAJEURE','INSUFFICIENT_EVIDENCE','DRIVER_CANCEL']);
 const exemptions=new Set(['DRIVER_FAULT','PLATFORM_FAULT','SAFETY','FORCE_MAJEURE','INSUFFICIENT_EVIDENCE','DRIVER_CANCEL']);
 const hash=s=>createHash('sha256').update(s).digest('hex');
-function validatedPolicy(p){
+export function validatedPolicy(p){
  check(p&&id(p.version)&&['graceMs','waitMs','centsPerKm','centsPerMinute','capCents','reviewMs'].every(k=>int(p[k],86400000))&&p.capCents<=100000&&p.reviewMs>0&&p.waitMs>0,'Política HML inválida');
  return Object.freeze({...p});
 }
@@ -78,7 +78,15 @@ export function openCompensationLab({mode,path=':memory:',policy=defaultPolicy}=
    const fingerprint=hash(JSON.stringify([rideId,ctx.actorId,ctx.role,event]));
    const prior=db.prepare('SELECT fingerprint,data FROM events WHERE event_id=?').get(event.eventId);
    if(prior){check(prior.fingerprint===fingerprint,'Conflito de idempotência');return JSON.parse(prior.data);}
-   check(ctx.now>=o.updatedAt,'Tempo regressivo');
+   applyCompensationTransition(o,event,ctx,p);save(o);const v=publicView(o);db.prepare('INSERT INTO events VALUES (?,?,?,?)').run(event.eventId,fingerprint,rideId,JSON.stringify(v));return v;
+  });
+ }
+ });
+}
+
+// Shared HML transition, called only after actor authorization and idempotency lookup.
+export function applyCompensationTransition(o,event,ctx,p){
+ check(ctx.now>=o.updatedAt,'Tempo regressivo');
    switch(event.type){
     case 'REPORT_PAYMENT':check(ctx.role==='passenger'&&o.status==='PENDING'&&event.amountCents===o.amountCents,'Pagamento inválido');o.status='PAYMENT_REPORTED';o.reviewDueAt=ctx.now+p.reviewMs;break;
     case 'ACK_PAYMENT':check(ctx.role==='driver'&&o.status==='PAYMENT_REPORTED'&&event.amountCents===o.amountCents,'Confirmação inválida');o.status='DRIVER_DECLARED_RECEIVED';o.reviewDueAt=null;break;
@@ -88,8 +96,6 @@ export function openCompensationLab({mode,path=':memory:',policy=defaultPolicy}=
     case 'REVIEW_SETTLED':check(ctx.role==='reviewer'&&['DISPUTED','REVIEW_REQUIRED'].includes(o.status)&&ctx.evidenceReviewed===true&&id(event.decisionId)&&o.amountCents>0,'Revisão inválida');o.status='REVIEW_DECLARED_SETTLED';o.decisionId=event.decisionId;o.reviewDueAt=null;break;
     default:throw Error('Evento desconhecido');
    }
-   o.updatedAt=ctx.now;save(o);const v=publicView(o);db.prepare('INSERT INTO events VALUES (?,?,?,?)').run(event.eventId,fingerprint,rideId,JSON.stringify(v));return v;
-  });
- }
- });
+   o.updatedAt=ctx.now;
+ return o;
 }

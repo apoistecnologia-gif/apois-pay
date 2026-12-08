@@ -1,0 +1,39 @@
+// Isolated disposable PG laboratory only; not an HTTP route.
+import {Pool} from 'pg';
+import {createHash} from 'node:crypto';
+import {openCompensationLab,defaultPolicy,validatedPolicy,applyCompensationTransition,syntheticBrCode} from './direct-pix-compensation.mjs';
+const check=(v,m)=>{if(!v)throw Error(m);};
+const id=v=>typeof v==='string'&&/^hml-[A-Za-z0-9_-]{1,80}$/.test(v);
+const hash=v=>createHash('sha256').update(JSON.stringify(v)).digest('hex');
+const safe=o=>{const {key,...rest}=o;return rest;};
+const table='apois_pay_hml.direct_compensations',events='apois_pay_hml.direct_compensation_events';
+export function openPgCompensationLab({mode,password,policy=defaultPolicy}={}){
+ check(mode==='simulation_only'&&process.env.APOIS_PAY_PG_TEST==='1'&&typeof password==='string'&&password.length>0,'Somente PostgreSQL descartável HML');
+ const p=validatedPolicy(policy),pool=new Pool({host:'127.0.0.1',port:55432,database:'apois_pay_hml',user:'apois_pay_app',password,max:4});
+ const authorize=(o,c)=>{check(c?.mode===mode&&Number.isSafeInteger(c.now)&&c.now>=0,'Contexto inválido');check(c.role==='passenger'?c.actorId===o.passengerId:c.role==='driver'?c.actorId===o.driverId:c.role==='system'?c.actorId==='hml-system':c.role==='reviewer'&&c.actorId==='hml-reviewer','Ator não autorizado');};
+ async function tx(fn){const c=await pool.connect();try{await c.query('BEGIN');await c.query('SET LOCAL ROLE apois_pay_runtime');const v=await fn(c);await c.query('COMMIT');return v;}catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}}
+ async function get(c,ride,lock=false){const o=(await c.query('SELECT data FROM '+table+' WHERE ride_id=$1'+(lock?' FOR UPDATE':''),[ride])).rows[0]?.data;check(o,'Não encontrado');return o;}
+ return Object.freeze({
+ close:()=>pool.end(),
+ async issue(snapshot,ctx){
+  // Reuse exact SQLite fixture validation and calculation; ephemeral, no second persistent store.
+  const tmp=openCompensationLab({mode,policy:p});let o;try{o=tmp.issue(snapshot,ctx);}finally{tmp.close();}
+  const data={...o,key:o.amountCents?snapshot.key:null},fp=hash(snapshot);
+  return tx(async c=>{await c.query('INSERT INTO '+table+'(ride_id,passenger_id,driver_id,txid,fingerprint,amount_cents,data) VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT(ride_id) DO NOTHING',[o.rideId,o.passengerId,o.driverId,o.txid,fp,o.amountCents,JSON.stringify(data)]);
+   const row=(await c.query('SELECT fingerprint,data FROM '+table+' WHERE ride_id=$1 FOR UPDATE',[o.rideId])).rows[0];check(row.fingerprint===fp,'Conflito de cancelamento');return safe(row.data);});
+ },
+ read:(ride,ctx)=>tx(async c=>{const o=await get(c,ride);authorize(o,ctx);return safe(o);}),
+ payment:(ride,ctx)=>tx(async c=>{const o=await get(c,ride);authorize(o,ctx);check(ctx.role==='passenger'&&o.status==='PENDING','Pix indisponível');return {mode,amountCents:o.amountCents,txid:o.txid,brCode:syntheticBrCode(o),payable:false,bankVerified:false};}),
+ admission:(passenger,ctx)=>tx(async c=>{authorize({passengerId:passenger},ctx);check(ctx.role==='passenger'&&id(passenger),'Ator não autorizado');const rows=(await c.query('SELECT data FROM '+table+' WHERE passenger_id=$1',[passenger])).rows.map(x=>x.data.status);return {allowed:!rows.includes('PENDING'),pendingCount:rows.filter(x=>x==='PENDING').length,reviewCount:rows.filter(x=>['PAYMENT_REPORTED','DISPUTED','REVIEW_REQUIRED'].includes(x)).length};}),
+ event:(ride,event,ctx)=>tx(async c=>{
+  const o=await get(c,ride,true);authorize(o,ctx);check(id(event?.eventId),'Evento inválido');
+  const fp=hash([ride,ctx.actorId,ctx.role,event]);
+  const prior=(await c.query('SELECT fingerprint,result FROM '+events+' WHERE event_id=$1',[event.eventId])).rows[0];
+  if(prior){check(prior.fingerprint===fp,'Conflito de idempotência');return prior.result;}
+  applyCompensationTransition(o,event,ctx,p);const v=safe(o);
+  await c.query('INSERT INTO '+events+' VALUES($1,$2,$3,$4)',[event.eventId,ride,fp,JSON.stringify(v)]);
+  await c.query('UPDATE '+table+' SET data=$2 WHERE ride_id=$1',[ride,JSON.stringify(o)]);
+  return v;
+ })
+ });
+}
