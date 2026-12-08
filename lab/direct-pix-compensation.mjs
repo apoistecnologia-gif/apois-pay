@@ -1,0 +1,93 @@
+// HML isolado. Nenhuma chamada bancária. Contexto, política e telemetria são fornecidos
+// por um host confiável de testes; não expor estes métodos a clientes ou produção.
+import {DatabaseSync} from 'node:sqlite';
+import {createHash} from 'node:crypto';
+const check=(x,m)=>{if(!x)throw Error(m);};
+const id=x=>typeof x==='string'&&/^hml-[A-Za-z0-9_-]{1,80}$/.test(x);
+const int=(x,max=Number.MAX_SAFE_INTEGER)=>Number.isSafeInteger(x)&&x>=0&&x<=max;
+export const defaultPolicy=Object.freeze({version:'hml-v1',graceMs:120000,waitMs:300000,centsPerKm:100,centsPerMinute:20,capCents:500,reviewMs:86400000});
+const reasons=new Set(['PASSENGER_CANCEL','NO_SHOW','DRIVER_FAULT','PLATFORM_FAULT','SAFETY','FORCE_MAJEURE','INSUFFICIENT_EVIDENCE','DRIVER_CANCEL']);
+const exemptions=new Set(['DRIVER_FAULT','PLATFORM_FAULT','SAFETY','FORCE_MAJEURE','INSUFFICIENT_EVIDENCE','DRIVER_CANCEL']);
+const hash=s=>createHash('sha256').update(s).digest('hex');
+function validatedPolicy(p){
+ check(p&&id(p.version)&&['graceMs','waitMs','centsPerKm','centsPerMinute','capCents','reviewMs'].every(k=>int(p[k],86400000))&&p.capCents<=100000&&p.reviewMs>0&&p.waitMs>0,'Política HML inválida');
+ return Object.freeze({...p});
+}
+export function quoteCompensation(s,p=defaultPolicy){
+ p=validatedPolicy(p);
+ check(s&&[s.rideId,s.passengerId,s.driverId].every(id)&&s.passengerId!==s.driverId&&int(s.fareCents,1000000)&&s.fareCents>0&&reasons.has(s.reason)&&int(s.acceptedAt)&&int(s.cancelledAt)&&s.cancelledAt>=s.acceptedAt,'Snapshot HML inválido');
+ const zero=reason=>({amountCents:0,reason});
+ if(exemptions.has(s.reason))return zero(s.reason);
+ if(s.paymentStatus!=='UNPAID_CONFIRMED')return zero('PAYMENT_REVIEW');
+ if(s.policyVersion!==p.version||s.policyDisclosed!==true)return zero('POLICY_NOT_DISCLOSED');
+ if(!['APPROACHING','AT_PICKUP'].includes(s.phase))return zero('PHASE_INELIGIBLE');
+ if(s.cancelledAt-s.acceptedAt<=p.graceMs)return zero('GRACE');
+ const e=s.evidence;
+ if(!e||!id(e.evidenceId)||e.rideId!==s.rideId||e.driverId!==s.driverId||e.verified!==true||e.routeConsistent!==true||e.noDriverFault!==true||!int(e.distanceM,100000)||!int(e.travelMs,3600000)||e.travelMs>s.cancelledAt-s.acceptedAt||!int(e.observedAt)||e.observedAt<s.acceptedAt||e.observedAt>s.cancelledAt||s.cancelledAt-e.observedAt>15000||e.distanceM===0||e.travelMs===0)return zero('EVIDENCE_INSUFFICIENT');
+ if(s.reason==='NO_SHOW'&&(s.phase!=='AT_PICKUP'||e.arrivalVerified!==true||e.notificationVerified!==true||e.continuousWaitVerified!==true||!int(e.arrivalAt)||e.arrivalAt<s.acceptedAt||s.cancelledAt-e.arrivalAt<p.waitMs||e.travelMs>e.arrivalAt-s.acceptedAt))return zero('WAIT_UNPROVEN');
+ // Integer cents, round once, exclude waiting from travel time.
+ const raw=Math.floor((e.distanceM*p.centsPerKm*60+e.travelMs*p.centsPerMinute+30000)/60000);
+ return {amountCents:Math.min(p.capCents,s.fareCents,raw),reason:s.reason};
+}
+const field=(tag,value)=>{check(/^[\x20-\x7e]+$/.test(value)&&value.length<=99,'Campo BR Code inválido');return tag+String(value.length).padStart(2,'0')+value;};
+export function crc16(s){let c=65535;for(const b of Buffer.from(s,'utf8')){c^=b<<8;for(let i=0;i<8;i++)c=((c&32768)?(c<<1)^0x1021:c<<1)&65535;}return c.toString(16).toUpperCase().padStart(4,'0');}
+// Intentionally NON-payable fixture: only .invalid emails, HML name/city. No real key accepted.
+export function syntheticBrCode({key,txid,amountCents}){
+ check(typeof key==='string'&&/^[a-z0-9._-]{1,35}@example\.invalid$/.test(key)&&/^[A-Z0-9]{1,25}$/.test(txid)&&int(amountCents,1000000)&&amountCents>0,'Somente BR Code fictício HML');
+ const value=field('00','01')+field('26',field('00','br.gov.bcb.pix')+field('01',key))+field('52','0000')+field('53','986')+field('54',(amountCents/100).toFixed(2))+field('58','BR')+field('59','MOTORISTA HML')+field('60','CIDADE HML')+field('62',field('05',txid))+'6304';
+ return value+crc16(value);
+}
+export function openCompensationLab({mode,path=':memory:',policy=defaultPolicy}={}){
+ check(mode==='simulation_only','Somente HML');const p=validatedPolicy(policy);
+ const db=new DatabaseSync(path);db.exec('PRAGMA busy_timeout=3000; PRAGMA foreign_keys=ON; CREATE TABLE IF NOT EXISTS obligations (ride_id TEXT PRIMARY KEY, passenger_id TEXT NOT NULL, driver_id TEXT NOT NULL, txid TEXT NOT NULL UNIQUE, snapshot_hash TEXT NOT NULL, data TEXT NOT NULL); CREATE TABLE IF NOT EXISTS events (event_id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, ride_id TEXT NOT NULL REFERENCES obligations(ride_id), data TEXT NOT NULL);');
+ const get=rideId=>{const row=db.prepare('SELECT data FROM obligations WHERE ride_id=?').get(rideId);return row?JSON.parse(row.data):null;};
+ const transaction=fn=>{db.exec('BEGIN IMMEDIATE');try{const result=fn();db.exec('COMMIT');return result;}catch(e){db.exec('ROLLBACK');throw e;}};
+ const system=(ctx)=>check(ctx?.mode===mode&&ctx.role==='system'&&ctx.actorId==='hml-system'&&int(ctx.now),'Contexto HML inválido');
+ const authorize=(ctx,o)=>{check(ctx?.mode===mode&&int(ctx.now),'Contexto HML inválido');check(ctx.role==='passenger'?ctx.actorId===o.passengerId:ctx.role==='driver'?ctx.actorId===o.driverId:ctx.role==='reviewer'?ctx.actorId==='hml-reviewer':ctx.role==='system'&&ctx.actorId==='hml-system','Ator não autorizado');};
+ const publicView=(o)=>{const {key,...safe}=o;return structuredClone(safe);};
+ const save=o=>db.prepare('UPDATE obligations SET data=? WHERE ride_id=?').run(JSON.stringify(o),o.rideId);
+ return Object.freeze({
+ close(){db.close();},
+ issue(snapshot,ctx){
+  system(ctx);check(snapshot.cancelledAt<=ctx.now,'Cancelamento futuro');
+  const q=quoteCompensation(snapshot,p);
+  // A fixture snapshot must bind the destination to the original, verified driver.
+  if(q.amountCents>0)check(id(snapshot.keyVersion)&&snapshot.keyOwnerId===snapshot.driverId&&snapshot.keyVerified===true&&/^[a-z0-9._-]{1,35}@example\.invalid$/.test(snapshot.key),'Destino não verificado HML');
+  const fp=hash(JSON.stringify(snapshot));
+  return transaction(()=>{
+   const old=db.prepare('SELECT snapshot_hash,data FROM obligations WHERE ride_id=?').get(snapshot.rideId);
+   if(old){check(old.snapshot_hash===fp,'Conflito de cancelamento; revisão necessária');return publicView(JSON.parse(old.data));}
+   const txid='APOIS'+hash(snapshot.rideId).slice(0,20).toUpperCase();
+   const o={mode,rideId:snapshot.rideId,passengerId:snapshot.passengerId,driverId:snapshot.driverId,txid,amountCents:q.amountCents,reason:q.reason,policyVersion:p.version,key:q.amountCents?snapshot.key:null,keyVersion:q.amountCents?snapshot.keyVersion:null,status:q.amountCents?'PENDING':q.reason==='PAYMENT_REVIEW'?'REVIEW_REQUIRED':'WAIVED',custody:false,bankVerified:false,commissionCents:0,createdAt:ctx.now,updatedAt:ctx.now,reviewDueAt:null};
+   db.prepare('INSERT INTO obligations VALUES (?,?,?,?,?,?)').run(o.rideId,o.passengerId,o.driverId,txid,fp,JSON.stringify(o));return publicView(o);
+  });
+ },
+ read(rideId,ctx){const o=get(rideId);check(o,'Não encontrado');authorize(ctx,o);return publicView(o);},
+ payment(rideId,ctx){
+  const o=get(rideId);check(o,'Não encontrado');authorize(ctx,o);check(ctx.role==='passenger'&&o.status==='PENDING','Pix indisponível; não repetir pagamento');return {mode,amountCents:o.amountCents,txid:o.txid,brCode:syntheticBrCode(o),payable:false,bankVerified:false};
+ },
+ admission(passengerId,ctx){
+  check(ctx?.mode===mode&&ctx.role==='passenger'&&ctx.actorId===passengerId&&id(passengerId)&&int(ctx.now),'Ator não autorizado');
+  const rows=db.prepare('SELECT data FROM obligations WHERE passenger_id=?').all(passengerId).map(x=>JSON.parse(x.data));return {allowed:!rows.some(x=>x.status==='PENDING'),pendingCount:rows.filter(x=>x.status==='PENDING').length,reviewCount:rows.filter(x=>['PAYMENT_REPORTED','DISPUTED','REVIEW_REQUIRED'].includes(x.status)).length};
+ },
+ event(rideId,event,ctx){
+  return transaction(()=>{
+   const o=get(rideId);check(o,'Não encontrado');authorize(ctx,o);check(id(event?.eventId),'Evento inválido');
+   const fingerprint=hash(JSON.stringify([rideId,ctx.actorId,ctx.role,event]));
+   const prior=db.prepare('SELECT fingerprint,data FROM events WHERE event_id=?').get(event.eventId);
+   if(prior){check(prior.fingerprint===fingerprint,'Conflito de idempotência');return JSON.parse(prior.data);}
+   check(ctx.now>=o.updatedAt,'Tempo regressivo');
+   switch(event.type){
+    case 'REPORT_PAYMENT':check(ctx.role==='passenger'&&o.status==='PENDING'&&event.amountCents===o.amountCents,'Pagamento inválido');o.status='PAYMENT_REPORTED';o.reviewDueAt=ctx.now+p.reviewMs;break;
+    case 'ACK_PAYMENT':check(ctx.role==='driver'&&o.status==='PAYMENT_REPORTED'&&event.amountCents===o.amountCents,'Confirmação inválida');o.status='DRIVER_DECLARED_RECEIVED';o.reviewDueAt=null;break;
+    case 'DISPUTE':check(ctx.role==='passenger'&&['PENDING','PAYMENT_REPORTED','DRIVER_DECLARED_RECEIVED'].includes(o.status),'Contestação inválida');o.status='DISPUTED';o.reviewDueAt=ctx.now+p.reviewMs;break;
+    case 'ESCALATE':check(ctx.role==='system'&&['PAYMENT_REPORTED','DISPUTED'].includes(o.status)&&ctx.now>=o.reviewDueAt,'Prazo não vencido');o.status='REVIEW_REQUIRED';o.reviewDueAt=null;break;
+    case 'REVIEW_WAIVE':check(ctx.role==='reviewer'&&['DISPUTED','REVIEW_REQUIRED'].includes(o.status)&&ctx.evidenceReviewed===true&&id(event.decisionId),'Revisão inválida');o.status='WAIVED';o.decisionId=event.decisionId;o.reviewDueAt=null;break;
+    case 'REVIEW_SETTLED':check(ctx.role==='reviewer'&&['DISPUTED','REVIEW_REQUIRED'].includes(o.status)&&ctx.evidenceReviewed===true&&id(event.decisionId)&&o.amountCents>0,'Revisão inválida');o.status='REVIEW_DECLARED_SETTLED';o.decisionId=event.decisionId;o.reviewDueAt=null;break;
+    default:throw Error('Evento desconhecido');
+   }
+   o.updatedAt=ctx.now;save(o);const v=publicView(o);db.prepare('INSERT INTO events VALUES (?,?,?,?)').run(event.eventId,fingerprint,rideId,JSON.stringify(v));return v;
+  });
+ }
+ });
+}
