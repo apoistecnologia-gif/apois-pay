@@ -65,6 +65,8 @@ jobs:
           docker exec -i "$CONTAINER_ID" psql -U apois_hml -d apois_pay_hml -v ON_ERROR_STOP=1 < db/postgres/008_c6_journal.sql
           docker exec -i "$CONTAINER_ID" psql -U apois_hml -d apois_pay_hml -v ON_ERROR_STOP=1 < db/postgres/009_direct_compensation.sql
           docker exec -i "$CONTAINER_ID" psql -U apois_hml -d apois_pay_hml -v ON_ERROR_STOP=1 < db/postgres/010_direct_compensation_decisions.sql
+          docker exec -i "$CONTAINER_ID" psql -U apois_hml -d apois_pay_hml -v ON_ERROR_STOP=1 < db/postgres/011_direct_compensation_decision_binding.sql
+          docker exec -i "$CONTAINER_ID" psql -U apois_hml -d apois_pay_hml -v ON_ERROR_STOP=1 < test/fixtures/direct-compensation-rollback.sql
           docker exec -i "$CONTAINER_ID" psql -U apois_hml -d apois_pay_hml -v ON_ERROR_STOP=1 < db/postgres/smoke.sql
       - uses: actions/setup-node@v4
         with:
@@ -80,6 +82,7 @@ jobs:
           node --test test/postgres.test.mjs
           node --test test/direct-pix-compensation-pg.test.mjs
           node --test test/direct-pix-compensation-gateway.test.mjs
+          node --test test/direct-compensation-decisions.test.mjs
           node --test test/app-databases.test.mjs
           node --test test/app-gateways.test.mjs
           npm run load:hml
@@ -88,6 +91,7 @@ jobs:
           CONTAINER_ID: ${{ job.services.postgres.id }}
         run: |
           set -euo pipefail
+          docker exec "$CONTAINER_ID" psql -U apois_hml -d apois_pay_hml -v ON_ERROR_STOP=1 -c 'DROP TRIGGER direct_comp_test_rollback ON apois_pay_hml.direct_compensation_consumptions; DROP FUNCTION apois_pay_hml.direct_comp_test_rollback();'
           docker exec "$CONTAINER_ID" pg_dump -U apois_hml -d apois_pay_hml -n apois_pay_hml -Fc > "$RUNNER_TEMP/apois-hml.dump"
           docker exec "$CONTAINER_ID" createdb -U apois_hml apois_pay_restore_hml
           docker exec -i "$CONTAINER_ID" pg_restore -U apois_hml -d apois_pay_restore_hml --exit-on-error < "$RUNNER_TEMP/apois-hml.dump"

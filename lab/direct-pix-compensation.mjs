@@ -45,6 +45,11 @@ export function openCompensationLab({mode,path=':memory:',policy=defaultPolicy}=
  CREATE TABLE IF NOT EXISTS admin_decision_consumptions (decision_id TEXT PRIMARY KEY REFERENCES admin_decisions(decision_id), event_id TEXT NOT NULL UNIQUE REFERENCES events(event_id));
  CREATE TRIGGER IF NOT EXISTS admin_decisions_no_update BEFORE UPDATE ON admin_decisions BEGIN SELECT RAISE(ABORT,'append only'); END;
  CREATE TRIGGER IF NOT EXISTS admin_decisions_no_delete BEFORE DELETE ON admin_decisions BEGIN SELECT RAISE(ABORT,'append only'); END;
+ CREATE TRIGGER IF NOT EXISTS admin_consumptions_bind BEFORE INSERT ON admin_decision_consumptions
+ WHEN NOT EXISTS (SELECT 1 FROM admin_decisions d JOIN events e ON e.event_id=NEW.event_id
+ WHERE d.decision_id=NEW.decision_id AND d.ride_id=e.ride_id
+ AND json_extract(e.data,'$.decisionId')=d.decision_id AND json_extract(e.data,'$.caseVersion')=json_extract(d.data,'$.caseVersion')+1)
+ BEGIN SELECT RAISE(ABORT,'decision/event mismatch'); END;
  CREATE TRIGGER IF NOT EXISTS admin_consumptions_no_update BEFORE UPDATE ON admin_decision_consumptions BEGIN SELECT RAISE(ABORT,'append only'); END;
  CREATE TRIGGER IF NOT EXISTS admin_consumptions_no_delete BEFORE DELETE ON admin_decision_consumptions BEGIN SELECT RAISE(ABORT,'append only'); END;`);
  const get=rideId=>{const row=db.prepare('SELECT data FROM obligations WHERE ride_id=?').get(rideId);return row?JSON.parse(row.data):null;};
