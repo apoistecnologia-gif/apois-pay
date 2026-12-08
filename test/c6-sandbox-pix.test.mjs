@@ -22,3 +22,5 @@ test('preflight 404 creates once, no retry on ambiguous result, existing charge 
  assert.equal(inspectCharge(200,Buffer.from(JSON.stringify({...data,chave:'different'})),key).status,'response_schema_unconfirmed');
  assert.equal(validBrCode('0002011234567890123456789063040000'),false);
 });
+
+test('verification mode never sends PUT even after 404',async()=>{const methods=[];const x=await executeFixture({request:async q=>{methods.push(q.method);return res(404,{});}},token,key,{verifyOnly:true});assert.deepEqual(methods,['GET']);assert.equal(x.items[0].code,'P_01_04');assert.equal(x.outcome,'charge_or_qr_unconfirmed');});
