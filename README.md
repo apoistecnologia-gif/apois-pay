@@ -1,5 +1,7 @@
 # APOIS PAY
 
+**Referência obrigatória vigente:** [Documento mestre permanente — decisões, evidências e pendências](APOIS-PAY-MASTER-PENDING-TASKS.md). O modelo de Pix direto e compensação substitui regras históricas conflitantes de pré-pagamento e split de corridas. O núcleo descrito abaixo é HML, não produção.
+
 Infraestrutura própria de orquestração de pagamentos da APOIS TECNOLOGIA E MOBILIDADE LTDA, destinada à integração com APOIS Corridas e APOIS Entregas.
 
 ## Objetivo
