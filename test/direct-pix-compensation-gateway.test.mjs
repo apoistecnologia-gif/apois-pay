@@ -56,7 +56,19 @@ async function scenario(store,tag){
   const journal=await req(detail+'/history?kind=decisions&limit=1','hml-auditor');assert.equal(journal.data.items.length,1);assert.ok(journal.data.next);
   const second=await req(detail+'/history?kind=decisions&limit=1&after='+journal.data.next,'hml-auditor');assert.notEqual(second.data.items[0].decisionId,journal.data.items[0].decisionId);
   const all=await req(detail+'/history?kind=decisions','hml-auditor');assert.equal(all.data.items.filter(x=>x.consumedEventId).length,2);
-  assert.equal((await req(detail+'/history?kind=events','hml-reviewer')).data.items.length,5);
+  const trail=(await req(detail+'/history?kind=events','hml-reviewer')).data.items;
+  assert.equal(trail.length,5);assert.ok(trail.every(x=>x.auditRecorded&&x.type&&x.actorId));
+  const dispute=trail.find(x=>x.eventId===event('DISPUTE').eventId);assert.equal(dispute.actorId,passenger);assert.equal(dispute.previousStatus,'PENDING');assert.equal(dispute.type,'DISPUTE');
+  const notifications='/hml/notifications',receipt=notifications+'/'+dispute.eventId+'/read';
+  assert.equal((await req(notifications,'hml-reviewer')).status,403);assert.equal((await req(notifications,'hml-other')).data.items.length,0);
+  assert.equal((await req(notifications,passenger)).data.items.length,5);assert.equal((await req(notifications,driver)).data.items.length,5);
+  const first=(await req(notifications+'?limit=1',passenger)).data;assert.ok(first.next);assert.notEqual((await req(notifications+'?limit=1&after='+first.next,passenger)).data.items[0].eventId,first.items[0].eventId);
+  assert.equal((await req(notifications+'?limit=101',passenger)).status,409);assert.equal((await req(receipt,'hml-other',{})).status,409);
+  assert.equal((await req(receipt,passenger,{actorId:driver})).status,409);
+  const ack=(await req(receipt,passenger,{})).data;assert.equal(ack.readAt,now);assert.deepEqual((await req(receipt,passenger,{})).data,ack);
+  assert.equal((await req(notifications,passenger)).data.items.find(x=>x.eventId===dispute.eventId).readAt,now);
+  assert.equal((await req(notifications,driver)).data.items.find(x=>x.eventId===dispute.eventId).readAt,null);
+  assert.ok((await req(notifications,driver)).data.items.every(x=>!x.bankVerified&&!x.externalDelivered&&x.actorId===undefined&&x.key===undefined));
   assert.equal((await req(detail+'/history',passenger)).status,403);
   const html=await fetch(origin+'/hml/admin');assert.equal(html.status,200);assert.match(html.headers.get('content-security-policy'),/frame-ancestors 'none'/);assert.match(await html.text(),/Central de compensações/);
  }finally{await gateway.close();}

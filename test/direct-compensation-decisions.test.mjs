@@ -36,6 +36,8 @@ test('SQLite journal survives restart; final-write failure rolls back status, ev
   assert.equal(db.prepare('SELECT count(*) n FROM admin_decisions WHERE decision_id=?').get(d).n,1);
   assert.equal(db.prepare('SELECT count(*) n FROM admin_decision_consumptions WHERE decision_id=?').get(d).n,0);
   assert.equal(db.prepare('SELECT count(*) n FROM events WHERE event_id=?').get(e).n,0);
+  assert.equal(db.prepare('SELECT count(*) n FROM event_audit WHERE event_id=?').get(e).n,0);
+  assert.throws(()=>db.prepare("UPDATE obligations SET data=json_set(data,'$.evidenceRef','hml-forged')").run(),/immutable evidence/);
   assert.throws(()=>db.prepare('DELETE FROM admin_decisions WHERE decision_id=?').run(d),/append only/);
  },'sqlite');}finally{db.close();rmSync(dir,{recursive:true,force:true});}
 });
@@ -45,9 +47,11 @@ test('PG journal survives restart; final-write failure rolls back status, event 
  try{await scenario(open,async(d,e)=>{
   const c=await pool.connect();try{
    await c.query('SET ROLE apois_pay_runtime');
-   for(const [table,col,value,n] of [['direct_compensation_decisions','decision_id',d,1],['direct_compensation_consumptions','decision_id',d,0],['direct_compensation_events','event_id',e,0]]){
+   for(const [table,col,value,n] of [['direct_compensation_decisions','decision_id',d,1],['direct_compensation_consumptions','decision_id',d,0],['direct_compensation_events','event_id',e,0],['direct_compensation_event_audit','event_id',e,0]]){
     assert.equal(Number((await c.query('SELECT count(*) n FROM apois_pay_hml.'+table+' WHERE '+col+'=$1',[value])).rows[0].n),n);
    }
+   await assert.rejects(c.query("UPDATE apois_pay_hml.direct_compensations SET data=jsonb_set(data,'{evidenceRef}',to_jsonb('hml-forged'::text))"),err=>err.code==='P0001');
+   await assert.rejects(c.query('DELETE FROM apois_pay_hml.direct_compensation_event_audit'),err=>err.code==='42501');
    await assert.rejects(c.query('DELETE FROM apois_pay_hml.direct_compensation_decisions WHERE decision_id=$1',[d]),err=>err.code==='42501');
    await assert.rejects(c.query("UPDATE apois_pay_hml.direct_compensation_decisions SET data='{}' WHERE decision_id=$1",[d]),err=>err.code==='42501');
   }finally{c.release();}

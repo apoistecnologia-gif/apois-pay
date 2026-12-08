@@ -3,12 +3,13 @@ import {Pool} from 'pg';
 import {createHash} from 'node:crypto';
 import {isReview,validateDecision,assertCurrentDecision,decisionContext,sameDecision} from './direct-compensation-decisions.mjs';
 import {adminAuth,pageOptions,page,caseView,eventView,decisionView,evidenceReference} from './direct-compensation-admin.mjs';
+import {auditRecord,inboxAuth,inboxOptions,inboxView} from './direct-compensation-audit.mjs';
 import {openCompensationLab,defaultPolicy,validatedPolicy,applyCompensationTransition,syntheticBrCode} from './direct-pix-compensation.mjs';
 const check=(v,m)=>{if(!v)throw Error(m);};
 const id=v=>typeof v==='string'&&/^hml-[A-Za-z0-9_-]{1,80}$/.test(v);
 const hash=v=>createHash('sha256').update(JSON.stringify(v)).digest('hex');
 const safe=o=>{const {key,...rest}=o;return rest;};
-const table='apois_pay_hml.direct_compensations',events='apois_pay_hml.direct_compensation_events',decisions='apois_pay_hml.direct_compensation_decisions',consumptions='apois_pay_hml.direct_compensation_consumptions';
+const table='apois_pay_hml.direct_compensations',events='apois_pay_hml.direct_compensation_events',decisions='apois_pay_hml.direct_compensation_decisions',consumptions='apois_pay_hml.direct_compensation_consumptions',audit='apois_pay_hml.direct_compensation_event_audit',receipts='apois_pay_hml.direct_compensation_notification_receipts';
 export function openPgCompensationLab({mode,password,policy=defaultPolicy}={}){
  check(mode==='simulation_only'&&process.env.APOIS_PAY_PG_TEST==='1'&&typeof password==='string'&&password.length>0,'Somente PostgreSQL descartável HML');
  const p=validatedPolicy(policy),pool=new Pool({host:'127.0.0.1',port:55432,database:'apois_pay_hml',user:'apois_pay_app',password,max:4});
@@ -34,8 +35,17 @@ export function openPgCompensationLab({mode,password,policy=defaultPolicy}={}){
  }),
  adminRead:(ride,ctx)=>tx(async c=>{adminAuth(ctx);return caseView(await get(c,ride));}),
  adminHistory:(ride,q,ctx)=>tx(async c=>{adminAuth(ctx);await get(c,ride);const {after,limit,kind}=pageOptions(q,true);
-  if(kind==='events'){const rows=(await c.query('SELECT event_id,result FROM '+events+' WHERE ride_id=$1 AND event_id>$2 ORDER BY event_id LIMIT $3',[ride,after,limit+1])).rows;return page(rows.map(x=>eventView(x.event_id,x.result)),limit,'eventId');}
+  if(kind==='events'){const rows=(await c.query('SELECT e.event_id,e.result,a.data AS audit FROM '+events+' e LEFT JOIN '+audit+' a USING(event_id) WHERE e.ride_id=$1 AND e.event_id>$2 ORDER BY e.event_id LIMIT $3',[ride,after,limit+1])).rows;return page(rows.map(x=>eventView(x.event_id,x.result,x.audit)),limit,'eventId');}
   const rows=(await c.query('SELECT d.data,c.event_id FROM '+decisions+' d LEFT JOIN '+consumptions+' c USING(decision_id) WHERE d.ride_id=$1 AND d.decision_id>$2 ORDER BY d.decision_id LIMIT $3',[ride,after,limit+1])).rows;return page(rows.map(x=>decisionView(x.data,x.event_id)),limit,'decisionId');
+ }),
+ inbox:(q,ctx)=>tx(async c=>{inboxAuth(ctx);const {after,limit}=inboxOptions(q),col=ctx.role==='passenger'?'passenger_id':'driver_id';
+  const rows=(await c.query('SELECT e.event_id,e.result,a.data AS audit,r.read_at FROM '+events+' e JOIN '+audit+' a USING(event_id) JOIN '+table+' o ON o.ride_id=e.ride_id LEFT JOIN '+receipts+' r ON r.event_id=e.event_id AND r.recipient_role=$1 WHERE o.'+col+'=$2 AND e.event_id>$3 ORDER BY e.event_id LIMIT $4',[ctx.role,ctx.actorId,after,limit+1])).rows;
+  return page(rows.map(x=>inboxView(x.event_id,x.result,x.audit,x.read_at)),limit,'eventId');
+ }),
+ markNotification:(eventId,ctx)=>tx(async c=>{inboxAuth(ctx);check(id(eventId),'Evento inválido');
+  const row=(await c.query('SELECT e.ride_id,a.data FROM '+events+' e JOIN '+audit+' a USING(event_id) WHERE e.event_id=$1',[eventId])).rows[0];check(row,'Notificação inexistente');authorize(await get(c,row.ride_id),ctx);check(ctx.now>=row.data.at,'Tempo regressivo');
+  await c.query('INSERT INTO '+receipts+' VALUES($1,$2,$3) ON CONFLICT DO NOTHING',[eventId,ctx.role,ctx.now]);
+  return {eventId,readAt:Number((await c.query('SELECT read_at FROM '+receipts+' WHERE event_id=$1 AND recipient_role=$2',[eventId,ctx.role])).rows[0].read_at)};
  }),
  recordDecision:(ride,d,ctx)=>tx(async c=>{
   const o=await get(c,ride,true);authorize(o,ctx);const v=validateDecision(ride,d,ctx,o);
@@ -55,9 +65,10 @@ export function openPgCompensationLab({mode,password,policy=defaultPolicy}={}){
    check(d&&!(await c.query('SELECT 1 FROM '+consumptions+' WHERE decision_id=$1',[event.decisionId])).rowCount,'Decisão ausente ou consumida');
    effective=decisionContext(d,o,event,ctx);
   }
-  applyCompensationTransition(o,event,effective,p);const v=safe(o);
+  const previousStatus=o.status;applyCompensationTransition(o,event,effective,p);const v=safe(o);
   await c.query('INSERT INTO '+events+' VALUES($1,$2,$3,$4)',[event.eventId,ride,fp,JSON.stringify(v)]);
   await c.query('UPDATE '+table+' SET data=$2 WHERE ride_id=$1',[ride,JSON.stringify(o)]);
+  await c.query('INSERT INTO '+audit+' VALUES($1,$2)',[event.eventId,JSON.stringify(auditRecord(o,event,ctx,previousStatus))]);
   if(review)await c.query('INSERT INTO '+consumptions+' VALUES($1,$2)',[event.decisionId,event.eventId]);
   return v;
  })

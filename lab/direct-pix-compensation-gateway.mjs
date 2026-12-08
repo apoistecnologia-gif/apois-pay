@@ -49,6 +49,16 @@ export function makeCompensationGateway({mode,store,publicKey,actors,clock=Date.
     }
     return send(res,404,{error:'not_found'});
    }
+   if(raw==='/hml/notifications'||raw.startsWith('/hml/notifications?')||raw.startsWith('/hml/notifications/')){
+    if(!['passenger','driver'].includes(ctx.role))return send(res,403,{error:'forbidden'});
+    const u=new URL(raw,'http://127.0.0.1'),q={};
+    for(const [k,v] of u.searchParams){check(!Object.hasOwn(q,k)&&['after','limit'].includes(k),'Filtro inválido');q[k]=k==='limit'&&/^\d{1,3}$/.test(v)?Number(v):v;}
+    if(req.method==='GET'&&u.pathname==='/hml/notifications'){
+     check(!req.headers['transfer-encoding']&&Number(req.headers['content-length']??0)===0,'Formato');return send(res,200,await store.inbox(q,ctx));}
+    const receipt=/^\/hml\/notifications\/(hml-[A-Za-z0-9_-]{1,80})\/read$/.exec(u.pathname);
+    if(req.method==='POST'&&receipt&&!Object.keys(q).length){const data=await body(req);check(exact(data,[]),'Formato');return send(res,200,await store.markNotification(receipt[1],ctx));}
+    return send(res,404,{error:'not_found'});
+   }
    const path=req.url??'',m=/^\/hml\/compensations\/(hml-[A-Za-z0-9_-]{1,80})(?:\/(pix|events))?$/.exec(path);
    if(req.method==='GET'){
     if(req.headers['transfer-encoding']||Number(req.headers['content-length']??0)!==0)return send(res,400,{error:'invalid_request'});

@@ -4,6 +4,7 @@ import {DatabaseSync} from 'node:sqlite';
 import {createHash} from 'node:crypto';
 import {isReview,validateDecision,assertCurrentDecision,decisionContext,sameDecision} from './direct-compensation-decisions.mjs';
 import {adminAuth,pageOptions,page,caseView,eventView,decisionView,evidenceReference} from './direct-compensation-admin.mjs';
+import {auditRecord,inboxAuth,inboxOptions,inboxView} from './direct-compensation-audit.mjs';
 const check=(x,m)=>{if(!x)throw Error(m);};
 const id=x=>typeof x==='string'&&/^hml-[A-Za-z0-9_-]{1,80}$/.test(x);
 const int=(x,max=Number.MAX_SAFE_INTEGER)=>Number.isSafeInteger(x)&&x>=0&&x<=max;
@@ -53,6 +54,16 @@ export function openCompensationLab({mode,path=':memory:',policy=defaultPolicy}=
  BEGIN SELECT RAISE(ABORT,'decision/event mismatch'); END;
  CREATE TRIGGER IF NOT EXISTS admin_consumptions_no_update BEFORE UPDATE ON admin_decision_consumptions BEGIN SELECT RAISE(ABORT,'append only'); END;
  CREATE TRIGGER IF NOT EXISTS admin_consumptions_no_delete BEFORE DELETE ON admin_decision_consumptions BEGIN SELECT RAISE(ABORT,'append only'); END;`);
+ db.exec(`CREATE TABLE IF NOT EXISTS event_audit(event_id TEXT PRIMARY KEY REFERENCES events(event_id), data TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS notification_receipts(event_id TEXT NOT NULL REFERENCES event_audit(event_id), recipient_role TEXT NOT NULL CHECK(recipient_role IN ('passenger','driver')), read_at INTEGER NOT NULL CHECK(read_at>=0), PRIMARY KEY(event_id,recipient_role));
+ CREATE INDEX IF NOT EXISTS comp_events_ride ON events(ride_id,event_id);
+ CREATE TRIGGER IF NOT EXISTS comp_evidence_immutable BEFORE UPDATE ON obligations WHEN json_extract(NEW.data,'$.evidenceRef') IS NOT json_extract(OLD.data,'$.evidenceRef') BEGIN SELECT RAISE(ABORT,'immutable evidence'); END;
+ CREATE TRIGGER IF NOT EXISTS comp_events_no_update BEFORE UPDATE ON events BEGIN SELECT RAISE(ABORT,'append only'); END;
+ CREATE TRIGGER IF NOT EXISTS comp_events_no_delete BEFORE DELETE ON events BEGIN SELECT RAISE(ABORT,'append only'); END;
+ CREATE TRIGGER IF NOT EXISTS comp_audit_no_update BEFORE UPDATE ON event_audit BEGIN SELECT RAISE(ABORT,'append only'); END;
+ CREATE TRIGGER IF NOT EXISTS comp_audit_no_delete BEFORE DELETE ON event_audit BEGIN SELECT RAISE(ABORT,'append only'); END;
+ CREATE TRIGGER IF NOT EXISTS comp_receipts_no_update BEFORE UPDATE ON notification_receipts BEGIN SELECT RAISE(ABORT,'append only'); END;
+ CREATE TRIGGER IF NOT EXISTS comp_receipts_no_delete BEFORE DELETE ON notification_receipts BEGIN SELECT RAISE(ABORT,'append only'); END;`);
  const get=rideId=>{const row=db.prepare('SELECT data FROM obligations WHERE ride_id=?').get(rideId);return row?JSON.parse(row.data):null;};
  const transaction=fn=>{db.exec('BEGIN IMMEDIATE');try{const result=fn();db.exec('COMMIT');return result;}catch(e){db.exec('ROLLBACK');throw e;}};
  const system=(ctx)=>check(ctx?.mode===mode&&ctx.role==='system'&&ctx.actorId==='hml-system'&&int(ctx.now),'Contexto HML inválido');
@@ -95,9 +106,18 @@ export function openCompensationLab({mode,path=':memory:',policy=defaultPolicy}=
  },
  adminRead(ride,ctx){adminAuth(ctx);const o=get(ride);check(o,'Não encontrado');return caseView(o);},
  adminHistory(ride,q,ctx){adminAuth(ctx);check(get(ride),'Não encontrado');const {after,limit,kind}=pageOptions(q,true);
-  if(kind==='events'){const rows=db.prepare('SELECT event_id,data FROM events WHERE ride_id=? AND event_id>? ORDER BY event_id LIMIT ?').all(ride,after,limit+1);return page(rows.map(x=>eventView(x.event_id,JSON.parse(x.data))),limit,'eventId');}
+  if(kind==='events'){const rows=db.prepare('SELECT e.event_id,e.data,a.data AS audit FROM events e LEFT JOIN event_audit a USING(event_id) WHERE e.ride_id=? AND e.event_id>? ORDER BY e.event_id LIMIT ?').all(ride,after,limit+1);return page(rows.map(x=>eventView(x.event_id,JSON.parse(x.data),x.audit?JSON.parse(x.audit):null)),limit,'eventId');}
   const rows=db.prepare('SELECT d.data,c.event_id FROM admin_decisions d LEFT JOIN admin_decision_consumptions c USING(decision_id) WHERE d.ride_id=? AND d.decision_id>? ORDER BY d.decision_id LIMIT ?').all(ride,after,limit+1);return page(rows.map(x=>decisionView(JSON.parse(x.data),x.event_id)),limit,'decisionId');
  },
+ inbox(q,ctx){inboxAuth(ctx);const {after,limit}=inboxOptions(q);const col=ctx.role==='passenger'?'passenger_id':'driver_id';
+  const rows=db.prepare('SELECT e.event_id,e.data,a.data AS audit,r.read_at FROM events e JOIN event_audit a USING(event_id) JOIN obligations o ON o.ride_id=e.ride_id LEFT JOIN notification_receipts r ON r.event_id=e.event_id AND r.recipient_role=? WHERE o.'+col+'=? AND e.event_id>? ORDER BY e.event_id LIMIT ?').all(ctx.role,ctx.actorId,after,limit+1);
+  return page(rows.map(x=>inboxView(x.event_id,JSON.parse(x.data),JSON.parse(x.audit),x.read_at)),limit,'eventId');
+ },
+ markNotification(eventId,ctx){inboxAuth(ctx);check(id(eventId),'Evento inválido');return transaction(()=>{
+  const row=db.prepare('SELECT e.ride_id,a.data FROM events e JOIN event_audit a USING(event_id) WHERE e.event_id=?').get(eventId);check(row,'Notificação inexistente');authorize(ctx,get(row.ride_id));check(ctx.now>=JSON.parse(row.data).at,'Tempo regressivo');
+  db.prepare('INSERT INTO notification_receipts VALUES (?,?,?) ON CONFLICT DO NOTHING').run(eventId,ctx.role,ctx.now);
+  return {eventId,readAt:db.prepare('SELECT read_at FROM notification_receipts WHERE event_id=? AND recipient_role=?').get(eventId,ctx.role).read_at};
+ });},
  recordDecision(rideId,d,ctx){return transaction(()=>{
    const o=get(rideId);check(o,'Não encontrado');authorize(ctx,o);
    const v=validateDecision(rideId,d,ctx,o);
@@ -114,7 +134,8 @@ export function openCompensationLab({mode,path=':memory:',policy=defaultPolicy}=
    if(prior){check(prior.fingerprint===fingerprint,'Conflito de idempotência');return JSON.parse(prior.data);}
    const review=isReview(event.type);let effective=ctx;
    if(review){const row=db.prepare('SELECT data FROM admin_decisions WHERE decision_id=?').get(event.decisionId);check(row&&!db.prepare('SELECT 1 FROM admin_decision_consumptions WHERE decision_id=?').get(event.decisionId),'Decisão ausente ou consumida');effective=decisionContext(JSON.parse(row.data),o,event,ctx);}
-   applyCompensationTransition(o,event,effective,p);save(o);const v=publicView(o);db.prepare('INSERT INTO events VALUES (?,?,?,?)').run(event.eventId,fingerprint,rideId,JSON.stringify(v));
+   const previousStatus=o.status;applyCompensationTransition(o,event,effective,p);save(o);const v=publicView(o);db.prepare('INSERT INTO events VALUES (?,?,?,?)').run(event.eventId,fingerprint,rideId,JSON.stringify(v));
+   db.prepare('INSERT INTO event_audit VALUES (?,?)').run(event.eventId,JSON.stringify(auditRecord(o,event,ctx,previousStatus)));
    if(review)db.prepare('INSERT INTO admin_decision_consumptions VALUES (?,?)').run(event.decisionId,event.eventId);
    return v;
   });
