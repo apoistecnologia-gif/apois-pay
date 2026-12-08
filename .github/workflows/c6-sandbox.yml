@@ -1,0 +1,38 @@
+name: C6 Sandbox — AT_01 controlado
+on:
+  workflow_dispatch:
+  push:
+    branches: [dev/pay-core-v0.2]
+    paths: ['.github/c6-sandbox.request']
+permissions:
+  contents: read
+concurrency:
+  group: c6-sandbox-at01
+  cancel-in-progress: false
+jobs:
+  at01-preflight:
+    if: github.ref == 'refs/heads/dev/pay-core-v0.2'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    environment: c6-sandbox
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Preflight sem rede
+        env:
+          C6_SANDBOX_CLIENT_ID: ${{ secrets.C6_SANDBOX_CLIENT_ID }}
+          C6_SANDBOX_CLIENT_SECRET: ${{ secrets.C6_SANDBOX_CLIENT_SECRET }}
+          C6_SANDBOX_CERT_PEM: ${{ secrets.C6_SANDBOX_CERT_PEM }}
+          C6_SANDBOX_KEY_PEM: ${{ secrets.C6_SANDBOX_KEY_PEM }}
+        run: node scripts/c6-sandbox.mjs --preflight
+      - name: Evidência sanitizada de pré-requisitos (não bancária)
+        uses: actions/upload-artifact@v4
+        with:
+          name: c6-at01-preflight
+          path: ${{ runner.temp }}/c6-at01-sanitized.json
+          if-no-files-found: error
+          retention-days: 7
