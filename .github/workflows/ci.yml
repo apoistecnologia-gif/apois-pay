@@ -78,6 +78,7 @@ jobs:
         run: |
           node --test test/postgres.test.mjs
           node --test test/direct-pix-compensation-pg.test.mjs
+          node --test test/direct-pix-compensation-gateway.test.mjs
           node --test test/app-databases.test.mjs
           node --test test/app-gateways.test.mjs
           npm run load:hml

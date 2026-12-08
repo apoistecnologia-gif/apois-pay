@@ -25,6 +25,7 @@ export function openPgCompensationLab({mode,password,policy=defaultPolicy}={}){
  read:(ride,ctx)=>tx(async c=>{const o=await get(c,ride);authorize(o,ctx);return safe(o);}),
  payment:(ride,ctx)=>tx(async c=>{const o=await get(c,ride);authorize(o,ctx);check(ctx.role==='passenger'&&o.status==='PENDING','Pix indisponível');return {mode,amountCents:o.amountCents,txid:o.txid,brCode:syntheticBrCode(o),payable:false,bankVerified:false};}),
  admission:(passenger,ctx)=>tx(async c=>{authorize({passengerId:passenger},ctx);check(ctx.role==='passenger'&&id(passenger),'Ator não autorizado');const rows=(await c.query('SELECT data FROM '+table+' WHERE passenger_id=$1',[passenger])).rows.map(x=>x.data.status);return {allowed:!rows.includes('PENDING'),pendingCount:rows.filter(x=>x==='PENDING').length,reviewCount:rows.filter(x=>['PAYMENT_REPORTED','DISPUTED','REVIEW_REQUIRED'].includes(x)).length};}),
+ reviewQueue:ctx=>tx(async c=>{check(ctx?.mode===mode&&ctx.role==='reviewer'&&ctx.actorId==='hml-reviewer'&&Number.isSafeInteger(ctx.now)&&ctx.now>=0,'Ator não autorizado');return (await c.query("SELECT data FROM "+table+" WHERE data->>'status' IN ('PAYMENT_REPORTED','DISPUTED','REVIEW_REQUIRED') ORDER BY (data->>'createdAt')::bigint,ride_id LIMIT 100")).rows.map(x=>safe(x.data));}),
  event:(ride,event,ctx)=>tx(async c=>{
   const o=await get(c,ride,true);authorize(o,ctx);check(id(event?.eventId),'Evento inválido');
   const fp=hash([ride,ctx.actorId,ctx.role,event]);

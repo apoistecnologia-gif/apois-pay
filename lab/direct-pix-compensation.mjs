@@ -60,7 +60,7 @@ export function openCompensationLab({mode,path=':memory:',policy=defaultPolicy}=
    const old=db.prepare('SELECT snapshot_hash,data FROM obligations WHERE ride_id=?').get(snapshot.rideId);
    if(old){check(old.snapshot_hash===fp,'Conflito de cancelamento; revisão necessária');return publicView(JSON.parse(old.data));}
    const txid='APOIS'+hash(snapshot.rideId).slice(0,20).toUpperCase();
-   const o={mode,rideId:snapshot.rideId,passengerId:snapshot.passengerId,driverId:snapshot.driverId,txid,amountCents:q.amountCents,reason:q.reason,policyVersion:p.version,key:q.amountCents?snapshot.key:null,keyVersion:q.amountCents?snapshot.keyVersion:null,status:q.amountCents?'PENDING':q.reason==='PAYMENT_REVIEW'?'REVIEW_REQUIRED':'WAIVED',custody:false,bankVerified:false,commissionCents:0,createdAt:ctx.now,updatedAt:ctx.now,reviewDueAt:null};
+   const o={mode,rideId:snapshot.rideId,passengerId:snapshot.passengerId,driverId:snapshot.driverId,txid,amountCents:q.amountCents,reason:q.reason,policyVersion:p.version,key:q.amountCents?snapshot.key:null,keyVersion:q.amountCents?snapshot.keyVersion:null,status:q.amountCents?'PENDING':q.reason==='PAYMENT_REVIEW'?'REVIEW_REQUIRED':'WAIVED',custody:false,bankVerified:false,commissionCents:0,createdAt:ctx.now,updatedAt:ctx.now,reviewDueAt:null,paymentEverReported:false};
    db.prepare('INSERT INTO obligations VALUES (?,?,?,?,?,?)').run(o.rideId,o.passengerId,o.driverId,txid,fp,JSON.stringify(o));return publicView(o);
   });
  },
@@ -71,6 +71,10 @@ export function openCompensationLab({mode,path=':memory:',policy=defaultPolicy}=
  admission(passengerId,ctx){
   check(ctx?.mode===mode&&ctx.role==='passenger'&&ctx.actorId===passengerId&&id(passengerId)&&int(ctx.now),'Ator não autorizado');
   const rows=db.prepare('SELECT data FROM obligations WHERE passenger_id=?').all(passengerId).map(x=>JSON.parse(x.data));return {allowed:!rows.some(x=>x.status==='PENDING'),pendingCount:rows.filter(x=>x.status==='PENDING').length,reviewCount:rows.filter(x=>['PAYMENT_REPORTED','DISPUTED','REVIEW_REQUIRED'].includes(x.status)).length};
+ },
+ reviewQueue(ctx){
+  check(ctx?.mode===mode&&ctx.role==='reviewer'&&ctx.actorId==='hml-reviewer'&&int(ctx.now),'Ator não autorizado');
+  return db.prepare("SELECT data FROM obligations WHERE json_extract(data,'$.status') IN ('PAYMENT_REPORTED','DISPUTED','REVIEW_REQUIRED') ORDER BY json_extract(data,'$.createdAt'),ride_id LIMIT 100").all().map(x=>publicView(JSON.parse(x.data)));
  },
  event(rideId,event,ctx){
   return transaction(()=>{
@@ -88,10 +92,11 @@ export function openCompensationLab({mode,path=':memory:',policy=defaultPolicy}=
 export function applyCompensationTransition(o,event,ctx,p){
  check(ctx.now>=o.updatedAt,'Tempo regressivo');
    switch(event.type){
-    case 'REPORT_PAYMENT':check(ctx.role==='passenger'&&o.status==='PENDING'&&event.amountCents===o.amountCents,'Pagamento inválido');o.status='PAYMENT_REPORTED';o.reviewDueAt=ctx.now+p.reviewMs;break;
+    case 'REPORT_PAYMENT':check(ctx.role==='passenger'&&o.status==='PENDING'&&event.amountCents===o.amountCents,'Pagamento inválido');o.paymentEverReported=true;o.status='PAYMENT_REPORTED';o.reviewDueAt=ctx.now+p.reviewMs;break;
     case 'ACK_PAYMENT':check(ctx.role==='driver'&&o.status==='PAYMENT_REPORTED'&&event.amountCents===o.amountCents,'Confirmação inválida');o.status='DRIVER_DECLARED_RECEIVED';o.reviewDueAt=null;break;
-    case 'DISPUTE':check(ctx.role==='passenger'&&['PENDING','PAYMENT_REPORTED','DRIVER_DECLARED_RECEIVED'].includes(o.status),'Contestação inválida');o.status='DISPUTED';o.reviewDueAt=ctx.now+p.reviewMs;break;
+    case 'DISPUTE':check(ctx.role==='passenger'&&['PENDING','PAYMENT_REPORTED','DRIVER_DECLARED_RECEIVED'].includes(o.status),'Contestação inválida');o.disputeFrom=o.status;o.status='DISPUTED';o.reviewDueAt=ctx.now+p.reviewMs;break;
     case 'ESCALATE':check(ctx.role==='system'&&['PAYMENT_REPORTED','DISPUTED'].includes(o.status)&&ctx.now>=o.reviewDueAt,'Prazo não vencido');o.status='REVIEW_REQUIRED';o.reviewDueAt=null;break;
+    case 'REVIEW_UPHOLD':check(ctx.role==='reviewer'&&['DISPUTED','REVIEW_REQUIRED'].includes(o.status)&&o.disputeFrom==='PENDING'&&o.paymentEverReported===false&&o.amountCents>0&&ctx.evidenceReviewed===true&&ctx.paymentUncertain===false&&id(event.decisionId),'Reabertura insegura');o.status='PENDING';o.decisionId=event.decisionId;o.reviewDueAt=null;break;
     case 'REVIEW_WAIVE':check(ctx.role==='reviewer'&&['DISPUTED','REVIEW_REQUIRED'].includes(o.status)&&ctx.evidenceReviewed===true&&id(event.decisionId),'Revisão inválida');o.status='WAIVED';o.decisionId=event.decisionId;o.reviewDueAt=null;break;
     case 'REVIEW_SETTLED':check(ctx.role==='reviewer'&&['DISPUTED','REVIEW_REQUIRED'].includes(o.status)&&ctx.evidenceReviewed===true&&id(event.decisionId)&&o.amountCents>0,'Revisão inválida');o.status='REVIEW_DECLARED_SETTLED';o.decisionId=event.decisionId;o.reviewDueAt=null;break;
     default:throw Error('Evento desconhecido');
