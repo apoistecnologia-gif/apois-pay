@@ -67,6 +67,7 @@ jobs:
           docker exec -i "$CONTAINER_ID" psql -U apois_hml -d apois_pay_hml -v ON_ERROR_STOP=1 < db/postgres/010_direct_compensation_decisions.sql
           docker exec -i "$CONTAINER_ID" psql -U apois_hml -d apois_pay_hml -v ON_ERROR_STOP=1 < db/postgres/011_direct_compensation_decision_binding.sql
           docker exec -i "$CONTAINER_ID" psql -U apois_hml -d apois_pay_hml -v ON_ERROR_STOP=1 < db/postgres/012_direct_compensation_event_audit.sql
+          docker exec -i "$CONTAINER_ID" psql -U apois_hml -d apois_pay_hml -v ON_ERROR_STOP=1 < db/postgres/013_direct_compensation_protocol.sql
           docker exec -i "$CONTAINER_ID" psql -U apois_hml -d apois_pay_hml -v ON_ERROR_STOP=1 < test/fixtures/direct-compensation-rollback.sql
           docker exec -i "$CONTAINER_ID" psql -U apois_hml -d apois_pay_hml -v ON_ERROR_STOP=1 < db/postgres/smoke.sql
       - uses: actions/setup-node@v4

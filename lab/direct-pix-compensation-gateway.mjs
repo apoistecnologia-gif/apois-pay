@@ -3,6 +3,7 @@ import {createServer} from 'node:http';
 import {createPublicKey,verify} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import {adminDecision} from './direct-compensation-admin.mjs';
+import {protocolTypes,validateProtocolEvent} from './direct-compensation-protocol.mjs';
 const assets=new Map([['/hml/admin',['text/html; charset=utf-8','./compensation-admin.html']],['/hml/admin.js',['text/javascript; charset=utf-8','./compensation-admin-ui.mjs']],['/hml/admin.css',['text/css; charset=utf-8','./compensation-admin.css']]].map(([p,[type,file]])=>[p,[type,readFileSync(new URL(file,import.meta.url))]]));
 const id=v=>typeof v==='string'&&/^hml-[A-Za-z0-9_-]{1,80}$/.test(v);
 const check=(v,m)=>{if(!v)throw Error(m);};
@@ -72,6 +73,7 @@ export function makeCompensationGateway({mode,store,publicKey,actors,clock=Date.
     const payment=['REPORT_PAYMENT','ACK_PAYMENT'].includes(e.type),review=['REVIEW_WAIVE','REVIEW_SETTLED','REVIEW_UPHOLD'].includes(e.type);
     if(payment){check(exact(e,['eventId','type','amountCents'])&&Number.isSafeInteger(e.amountCents)&&e.amountCents>0&&(e.type==='REPORT_PAYMENT'?ctx.role==='passenger':ctx.role==='driver'),'Evento inválido');}
     else if(e.type==='DISPUTE'){check(ctx.role==='passenger'&&exact(e,['eventId','type']),'Evento inválido');}
+    else if(protocolTypes.includes(e.type)){validateProtocolEvent(e,ctx);}
     else if(review){
      check(ctx.role==='reviewer'&&exact(e,['eventId','type','decisionId'])&&id(e.decisionId),'Evento inválido');
      // The store resolves and consumes the persisted decision inside the event transaction.

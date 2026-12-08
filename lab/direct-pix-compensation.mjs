@@ -5,6 +5,7 @@ import {createHash} from 'node:crypto';
 import {isReview,validateDecision,assertCurrentDecision,decisionContext,sameDecision} from './direct-compensation-decisions.mjs';
 import {adminAuth,pageOptions,page,caseView,eventView,decisionView,evidenceReference} from './direct-compensation-admin.mjs';
 import {auditRecord,inboxAuth,inboxOptions,inboxView} from './direct-compensation-audit.mjs';
+import {protocolTypes,applyProtocol,rememberOrdinaryPayment} from './direct-compensation-protocol.mjs';
 const check=(x,m)=>{if(!x)throw Error(m);};
 const id=x=>typeof x==='string'&&/^hml-[A-Za-z0-9_-]{1,80}$/.test(x);
 const int=(x,max=Number.MAX_SAFE_INTEGER)=>Number.isSafeInteger(x)&&x>=0&&x<=max;
@@ -57,6 +58,7 @@ export function openCompensationLab({mode,path=':memory:',policy=defaultPolicy}=
  db.exec(`CREATE TABLE IF NOT EXISTS event_audit(event_id TEXT PRIMARY KEY REFERENCES events(event_id), data TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS notification_receipts(event_id TEXT NOT NULL REFERENCES event_audit(event_id), recipient_role TEXT NOT NULL CHECK(recipient_role IN ('passenger','driver')), read_at INTEGER NOT NULL CHECK(read_at>=0), PRIMARY KEY(event_id,recipient_role));
  CREATE INDEX IF NOT EXISTS comp_events_ride ON events(ride_id,event_id);
+ CREATE TRIGGER IF NOT EXISTS comp_protocol_guard BEFORE UPDATE ON obligations WHEN (json_extract(OLD.data,'$.paymentEverReported')=1 AND json_extract(NEW.data,'$.paymentEverReported') IS NOT 1) OR (json_extract(OLD.data,'$.protocolReview')=1 AND json_extract(NEW.data,'$.protocolReview') IS NOT 1) OR (json_extract(NEW.data,'$.protocolReview')=1 AND json_extract(NEW.data,'$.status')='PENDING') BEGIN SELECT RAISE(ABORT,'protocol cannot reopen collection'); END;
  CREATE TRIGGER IF NOT EXISTS comp_evidence_immutable BEFORE UPDATE ON obligations WHEN json_extract(NEW.data,'$.evidenceRef') IS NOT json_extract(OLD.data,'$.evidenceRef') BEGIN SELECT RAISE(ABORT,'immutable evidence'); END;
  CREATE TRIGGER IF NOT EXISTS comp_events_no_update BEFORE UPDATE ON events BEGIN SELECT RAISE(ABORT,'append only'); END;
  CREATE TRIGGER IF NOT EXISTS comp_events_no_delete BEFORE DELETE ON events BEGIN SELECT RAISE(ABORT,'append only'); END;
@@ -147,14 +149,14 @@ export function openCompensationLab({mode,path=':memory:',policy=defaultPolicy}=
 export function applyCompensationTransition(o,event,ctx,p){
  check(ctx.now>=o.updatedAt,'Tempo regressivo');
    switch(event.type){
-    case 'REPORT_PAYMENT':check(ctx.role==='passenger'&&o.status==='PENDING'&&event.amountCents===o.amountCents,'Pagamento inválido');o.paymentEverReported=true;o.status='PAYMENT_REPORTED';o.reviewDueAt=ctx.now+p.reviewMs;break;
+    case 'REPORT_PAYMENT':check(ctx.role==='passenger'&&o.status==='PENDING'&&event.amountCents===o.amountCents,'Pagamento inválido');rememberOrdinaryPayment(o,event,ctx);o.paymentEverReported=true;o.status='PAYMENT_REPORTED';o.reviewDueAt=ctx.now+p.reviewMs;break;
     case 'ACK_PAYMENT':check(ctx.role==='driver'&&o.status==='PAYMENT_REPORTED'&&event.amountCents===o.amountCents,'Confirmação inválida');o.status='DRIVER_DECLARED_RECEIVED';o.reviewDueAt=null;break;
     case 'DISPUTE':check(ctx.role==='passenger'&&['PENDING','PAYMENT_REPORTED','DRIVER_DECLARED_RECEIVED'].includes(o.status),'Contestação inválida');o.disputeFrom=o.status;o.status='DISPUTED';o.reviewDueAt=ctx.now+p.reviewMs;break;
     case 'ESCALATE':check(ctx.role==='system'&&['PAYMENT_REPORTED','DISPUTED'].includes(o.status)&&ctx.now>=o.reviewDueAt,'Prazo não vencido');o.status='REVIEW_REQUIRED';o.reviewDueAt=null;break;
-    case 'REVIEW_UPHOLD':check(ctx.role==='reviewer'&&['DISPUTED','REVIEW_REQUIRED'].includes(o.status)&&o.disputeFrom==='PENDING'&&o.paymentEverReported===false&&o.amountCents>0&&ctx.evidenceReviewed===true&&ctx.paymentUncertain===false&&id(event.decisionId),'Reabertura insegura');o.status='PENDING';o.decisionId=event.decisionId;o.reviewDueAt=null;break;
+    case 'REVIEW_UPHOLD':check(ctx.role==='reviewer'&&['DISPUTED','REVIEW_REQUIRED'].includes(o.status)&&o.disputeFrom==='PENDING'&&o.protocolReview!==true&&o.paymentEverReported===false&&o.amountCents>0&&ctx.evidenceReviewed===true&&ctx.paymentUncertain===false&&id(event.decisionId),'Reabertura insegura');o.status='PENDING';o.decisionId=event.decisionId;o.reviewDueAt=null;break;
     case 'REVIEW_WAIVE':check(ctx.role==='reviewer'&&['DISPUTED','REVIEW_REQUIRED'].includes(o.status)&&ctx.evidenceReviewed===true&&id(event.decisionId),'Revisão inválida');o.status='WAIVED';o.decisionId=event.decisionId;o.reviewDueAt=null;break;
     case 'REVIEW_SETTLED':check(ctx.role==='reviewer'&&['DISPUTED','REVIEW_REQUIRED'].includes(o.status)&&ctx.evidenceReviewed===true&&id(event.decisionId)&&o.amountCents>0,'Revisão inválida');o.status='REVIEW_DECLARED_SETTLED';o.decisionId=event.decisionId;o.reviewDueAt=null;break;
-    default:throw Error('Evento desconhecido');
+    default:if(protocolTypes.includes(event.type)){applyProtocol(o,event,ctx);break;}throw Error('Evento desconhecido');
    }
    o.updatedAt=ctx.now;o.caseVersion=(o.caseVersion??0)+1;
  return o;
