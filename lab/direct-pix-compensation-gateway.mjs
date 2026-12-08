@@ -5,8 +5,8 @@ const id=v=>typeof v==='string'&&/^hml-[A-Za-z0-9_-]{1,80}$/.test(v);
 const check=(v,m)=>{if(!v)throw Error(m);};
 function decode(s){check(/^[A-Za-z0-9_-]+$/.test(s),'JWT');const b=Buffer.from(s,'base64url');check(b.toString('base64url')===s,'JWT');const v=JSON.parse(b.toString('utf8'));check(v&&typeof v==='object'&&!Array.isArray(v),'JWT');return v;}
 const exact=(o,keys)=>o&&typeof o==='object'&&!Array.isArray(o)&&Object.keys(o).length===keys.length&&keys.every(k=>Object.hasOwn(o,k));
-export function makeCompensationGateway({mode,store,publicKey,actors,loadDecision,clock=Date.now}={}){
- check(mode==='simulation_only'&&store&&typeof clock==='function'&&typeof loadDecision==='function','Somente HML');
+export function makeCompensationGateway({mode,store,publicKey,actors,clock=Date.now}={}){
+ check(mode==='simulation_only'&&store&&typeof clock==='function'&&typeof store.recordDecision==='function','Somente HML');
  const key=createPublicKey(publicKey);check(key.asymmetricKeyType==='rsa'&&key.asymmetricKeyDetails.modulusLength>=2048,'Chave HML inválida');
  const map=new Map(Object.entries(actors??{}));for(const [sub,role] of map)check(id(sub)&&['passenger','driver','reviewer'].includes(role)&&(role==='reviewer'?sub==='hml-reviewer':sub!=='hml-reviewer'&&sub!=='hml-system'),'Ator HML inválido');
  function auth(h){
@@ -41,9 +41,7 @@ export function makeCompensationGateway({mode,store,publicKey,actors,loadDecisio
     else if(e.type==='DISPUTE'){check(ctx.role==='passenger'&&exact(e,['eventId','type']),'Evento inválido');}
     else if(review){
      check(ctx.role==='reviewer'&&exact(e,['eventId','type','decisionId'])&&id(e.decisionId),'Evento inválido');
-     const d=await loadDecision({rideId:m[1],decisionId:e.decisionId,actorId:ctx.actorId});
-     check(d?.rideId===m[1]&&d.decisionId===e.decisionId&&d.actorId===ctx.actorId&&d.type===e.type&&d.evidenceReviewed===true,'Decisão não autorizada');
-     ctx.evidenceReviewed=true;ctx.paymentUncertain=d.paymentUncertain;
+     // The store resolves and consumes the persisted decision inside the event transaction.
     }else return send(res,400,{error:'invalid_event'});
     return send(res,200,await store.event(m[1],e,ctx));
    }

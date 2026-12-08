@@ -45,7 +45,15 @@ test('dispute, timeout, independent review, no automatic debt or bank proof',()=
  const escalate={eventId:'hml-s',type:'ESCALATE'};assert.throws(()=>a.event('hml-ride',escalate,ctx('system',240002)));
  a.event('hml-ride',escalate,ctx('system',240001+defaultPolicy.reviewMs));
  const review={eventId:'hml-r',type:'REVIEW_WAIVE',decisionId:'hml-decision'};assert.throws(()=>a.event('hml-ride',review,ctx('reviewer',240001+defaultPolicy.reviewMs)));
- assert.equal(a.event('hml-ride',review,ctx('reviewer',240001+defaultPolicy.reviewMs,{evidenceReviewed:true})).status,'WAIVED');
+ const reviewer=ctx('reviewer',240001+defaultPolicy.reviewMs);
+ assert.throws(()=>a.event('hml-ride',review,{...reviewer,evidenceReviewed:true}));
+ const decision={decisionId:review.decisionId,caseVersion:2,type:review.type,reasonCode:'EVIDENCE_INSUFFICIENT',evidenceIds:['hml-evidence'],paymentUncertain:true};
+ const saved=a.recordDecision('hml-ride',decision,reviewer);
+ assert.deepEqual(a.recordDecision('hml-ride',decision,reviewer),saved);
+ assert.throws(()=>a.recordDecision('hml-ride',{...decision,reasonCode:'EXEMPTION'},reviewer));
+ assert.equal(a.event('hml-ride',review,reviewer).status,'WAIVED');
+ assert.equal(a.event('hml-ride',review,reviewer).status,'WAIVED');
+ assert.throws(()=>a.event('hml-ride',{...review,eventId:'hml-replay'},reviewer));
  }finally{a.close();}
  assert.throws(()=>openCompensationLab({mode:'production'}));assert.throws(()=>syntheticBrCode({key:'real@gmail.com',txid:'TEST',amountCents:100}));
 });

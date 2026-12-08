@@ -2,6 +2,7 @@
 // por um host confiável de testes; não expor estes métodos a clientes ou produção.
 import {DatabaseSync} from 'node:sqlite';
 import {createHash} from 'node:crypto';
+import {isReview,validateDecision,assertCurrentDecision,decisionContext,sameDecision} from './direct-compensation-decisions.mjs';
 const check=(x,m)=>{if(!x)throw Error(m);};
 const id=x=>typeof x==='string'&&/^hml-[A-Za-z0-9_-]{1,80}$/.test(x);
 const int=(x,max=Number.MAX_SAFE_INTEGER)=>Number.isSafeInteger(x)&&x>=0&&x<=max;
@@ -40,6 +41,12 @@ export function syntheticBrCode({key,txid,amountCents}){
 export function openCompensationLab({mode,path=':memory:',policy=defaultPolicy}={}){
  check(mode==='simulation_only','Somente HML');const p=validatedPolicy(policy);
  const db=new DatabaseSync(path);db.exec('PRAGMA busy_timeout=3000; PRAGMA foreign_keys=ON; CREATE TABLE IF NOT EXISTS obligations (ride_id TEXT PRIMARY KEY, passenger_id TEXT NOT NULL, driver_id TEXT NOT NULL, txid TEXT NOT NULL UNIQUE, snapshot_hash TEXT NOT NULL, data TEXT NOT NULL); CREATE TABLE IF NOT EXISTS events (event_id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, ride_id TEXT NOT NULL REFERENCES obligations(ride_id), data TEXT NOT NULL);');
+ db.exec(`CREATE TABLE IF NOT EXISTS admin_decisions (decision_id TEXT PRIMARY KEY, ride_id TEXT NOT NULL REFERENCES obligations(ride_id), data TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS admin_decision_consumptions (decision_id TEXT PRIMARY KEY REFERENCES admin_decisions(decision_id), event_id TEXT NOT NULL UNIQUE REFERENCES events(event_id));
+ CREATE TRIGGER IF NOT EXISTS admin_decisions_no_update BEFORE UPDATE ON admin_decisions BEGIN SELECT RAISE(ABORT,'append only'); END;
+ CREATE TRIGGER IF NOT EXISTS admin_decisions_no_delete BEFORE DELETE ON admin_decisions BEGIN SELECT RAISE(ABORT,'append only'); END;
+ CREATE TRIGGER IF NOT EXISTS admin_consumptions_no_update BEFORE UPDATE ON admin_decision_consumptions BEGIN SELECT RAISE(ABORT,'append only'); END;
+ CREATE TRIGGER IF NOT EXISTS admin_consumptions_no_delete BEFORE DELETE ON admin_decision_consumptions BEGIN SELECT RAISE(ABORT,'append only'); END;`);
  const get=rideId=>{const row=db.prepare('SELECT data FROM obligations WHERE ride_id=?').get(rideId);return row?JSON.parse(row.data):null;};
  const transaction=fn=>{db.exec('BEGIN IMMEDIATE');try{const result=fn();db.exec('COMMIT');return result;}catch(e){db.exec('ROLLBACK');throw e;}};
  const system=(ctx)=>check(ctx?.mode===mode&&ctx.role==='system'&&ctx.actorId==='hml-system'&&int(ctx.now),'Contexto HML inválido');
@@ -60,7 +67,7 @@ export function openCompensationLab({mode,path=':memory:',policy=defaultPolicy}=
    const old=db.prepare('SELECT snapshot_hash,data FROM obligations WHERE ride_id=?').get(snapshot.rideId);
    if(old){check(old.snapshot_hash===fp,'Conflito de cancelamento; revisão necessária');return publicView(JSON.parse(old.data));}
    const txid='APOIS'+hash(snapshot.rideId).slice(0,20).toUpperCase();
-   const o={mode,rideId:snapshot.rideId,passengerId:snapshot.passengerId,driverId:snapshot.driverId,txid,amountCents:q.amountCents,reason:q.reason,policyVersion:p.version,key:q.amountCents?snapshot.key:null,keyVersion:q.amountCents?snapshot.keyVersion:null,status:q.amountCents?'PENDING':q.reason==='PAYMENT_REVIEW'?'REVIEW_REQUIRED':'WAIVED',custody:false,bankVerified:false,commissionCents:0,createdAt:ctx.now,updatedAt:ctx.now,reviewDueAt:null,paymentEverReported:false};
+   const o={mode,rideId:snapshot.rideId,passengerId:snapshot.passengerId,driverId:snapshot.driverId,txid,amountCents:q.amountCents,reason:q.reason,policyVersion:p.version,key:q.amountCents?snapshot.key:null,keyVersion:q.amountCents?snapshot.keyVersion:null,status:q.amountCents?'PENDING':q.reason==='PAYMENT_REVIEW'?'REVIEW_REQUIRED':'WAIVED',custody:false,bankVerified:false,commissionCents:0,createdAt:ctx.now,updatedAt:ctx.now,reviewDueAt:null,paymentEverReported:false,caseVersion:0};
    db.prepare('INSERT INTO obligations VALUES (?,?,?,?,?,?)').run(o.rideId,o.passengerId,o.driverId,txid,fp,JSON.stringify(o));return publicView(o);
   });
  },
@@ -76,13 +83,25 @@ export function openCompensationLab({mode,path=':memory:',policy=defaultPolicy}=
   check(ctx?.mode===mode&&ctx.role==='reviewer'&&ctx.actorId==='hml-reviewer'&&int(ctx.now),'Ator não autorizado');
   return db.prepare("SELECT data FROM obligations WHERE json_extract(data,'$.status') IN ('PAYMENT_REPORTED','DISPUTED','REVIEW_REQUIRED') ORDER BY json_extract(data,'$.createdAt'),ride_id LIMIT 100").all().map(x=>publicView(JSON.parse(x.data)));
  },
+ recordDecision(rideId,d,ctx){return transaction(()=>{
+   const o=get(rideId);check(o,'Não encontrado');authorize(ctx,o);
+   const v=validateDecision(rideId,d,ctx,o);
+   const old=db.prepare('SELECT data FROM admin_decisions WHERE decision_id=?').get(v.decisionId);
+   if(old)return sameDecision(JSON.parse(old.data),v);
+   assertCurrentDecision(v,o,ctx);const record={...v,createdAt:ctx.now};
+   db.prepare('INSERT INTO admin_decisions VALUES (?,?,?)').run(v.decisionId,rideId,JSON.stringify(record));return record;
+ });},
  event(rideId,event,ctx){
   return transaction(()=>{
    const o=get(rideId);check(o,'Não encontrado');authorize(ctx,o);check(id(event?.eventId),'Evento inválido');
    const fingerprint=hash(JSON.stringify([rideId,ctx.actorId,ctx.role,event]));
    const prior=db.prepare('SELECT fingerprint,data FROM events WHERE event_id=?').get(event.eventId);
    if(prior){check(prior.fingerprint===fingerprint,'Conflito de idempotência');return JSON.parse(prior.data);}
-   applyCompensationTransition(o,event,ctx,p);save(o);const v=publicView(o);db.prepare('INSERT INTO events VALUES (?,?,?,?)').run(event.eventId,fingerprint,rideId,JSON.stringify(v));return v;
+   const review=isReview(event.type);let effective=ctx;
+   if(review){const row=db.prepare('SELECT data FROM admin_decisions WHERE decision_id=?').get(event.decisionId);check(row&&!db.prepare('SELECT 1 FROM admin_decision_consumptions WHERE decision_id=?').get(event.decisionId),'Decisão ausente ou consumida');effective=decisionContext(JSON.parse(row.data),o,event,ctx);}
+   applyCompensationTransition(o,event,effective,p);save(o);const v=publicView(o);db.prepare('INSERT INTO events VALUES (?,?,?,?)').run(event.eventId,fingerprint,rideId,JSON.stringify(v));
+   if(review)db.prepare('INSERT INTO admin_decision_consumptions VALUES (?,?)').run(event.decisionId,event.eventId);
+   return v;
   });
  }
  });
@@ -101,6 +120,6 @@ export function applyCompensationTransition(o,event,ctx,p){
     case 'REVIEW_SETTLED':check(ctx.role==='reviewer'&&['DISPUTED','REVIEW_REQUIRED'].includes(o.status)&&ctx.evidenceReviewed===true&&id(event.decisionId)&&o.amountCents>0,'Revisão inválida');o.status='REVIEW_DECLARED_SETTLED';o.decisionId=event.decisionId;o.reviewDueAt=null;break;
     default:throw Error('Evento desconhecido');
    }
-   o.updatedAt=ctx.now;
+   o.updatedAt=ctx.now;o.caseVersion=(o.caseVersion??0)+1;
  return o;
 }

@@ -1,12 +1,13 @@
 // Isolated disposable PG laboratory only; not an HTTP route.
 import {Pool} from 'pg';
 import {createHash} from 'node:crypto';
+import {isReview,validateDecision,assertCurrentDecision,decisionContext,sameDecision} from './direct-compensation-decisions.mjs';
 import {openCompensationLab,defaultPolicy,validatedPolicy,applyCompensationTransition,syntheticBrCode} from './direct-pix-compensation.mjs';
 const check=(v,m)=>{if(!v)throw Error(m);};
 const id=v=>typeof v==='string'&&/^hml-[A-Za-z0-9_-]{1,80}$/.test(v);
 const hash=v=>createHash('sha256').update(JSON.stringify(v)).digest('hex');
 const safe=o=>{const {key,...rest}=o;return rest;};
-const table='apois_pay_hml.direct_compensations',events='apois_pay_hml.direct_compensation_events';
+const table='apois_pay_hml.direct_compensations',events='apois_pay_hml.direct_compensation_events',decisions='apois_pay_hml.direct_compensation_decisions',consumptions='apois_pay_hml.direct_compensation_consumptions';
 export function openPgCompensationLab({mode,password,policy=defaultPolicy}={}){
  check(mode==='simulation_only'&&process.env.APOIS_PAY_PG_TEST==='1'&&typeof password==='string'&&password.length>0,'Somente PostgreSQL descartável HML');
  const p=validatedPolicy(policy),pool=new Pool({host:'127.0.0.1',port:55432,database:'apois_pay_hml',user:'apois_pay_app',password,max:4});
@@ -26,14 +27,28 @@ export function openPgCompensationLab({mode,password,policy=defaultPolicy}={}){
  payment:(ride,ctx)=>tx(async c=>{const o=await get(c,ride);authorize(o,ctx);check(ctx.role==='passenger'&&o.status==='PENDING','Pix indisponível');return {mode,amountCents:o.amountCents,txid:o.txid,brCode:syntheticBrCode(o),payable:false,bankVerified:false};}),
  admission:(passenger,ctx)=>tx(async c=>{authorize({passengerId:passenger},ctx);check(ctx.role==='passenger'&&id(passenger),'Ator não autorizado');const rows=(await c.query('SELECT data FROM '+table+' WHERE passenger_id=$1',[passenger])).rows.map(x=>x.data.status);return {allowed:!rows.includes('PENDING'),pendingCount:rows.filter(x=>x==='PENDING').length,reviewCount:rows.filter(x=>['PAYMENT_REPORTED','DISPUTED','REVIEW_REQUIRED'].includes(x)).length};}),
  reviewQueue:ctx=>tx(async c=>{check(ctx?.mode===mode&&ctx.role==='reviewer'&&ctx.actorId==='hml-reviewer'&&Number.isSafeInteger(ctx.now)&&ctx.now>=0,'Ator não autorizado');return (await c.query("SELECT data FROM "+table+" WHERE data->>'status' IN ('PAYMENT_REPORTED','DISPUTED','REVIEW_REQUIRED') ORDER BY (data->>'createdAt')::bigint,ride_id LIMIT 100")).rows.map(x=>safe(x.data));}),
+ recordDecision:(ride,d,ctx)=>tx(async c=>{
+  const o=await get(c,ride,true);authorize(o,ctx);const v=validateDecision(ride,d,ctx,o);
+  // Stable JSON ordering for equality independent of jsonb key ordering.
+  const old=(await c.query('SELECT data FROM '+decisions+' WHERE decision_id=$1',[v.decisionId])).rows[0]?.data;
+  if(old)return sameDecision(old,v);
+  assertCurrentDecision(v,o,ctx);const record={...v,createdAt:ctx.now};
+  await c.query('INSERT INTO '+decisions+'(decision_id,ride_id,data) VALUES($1,$2,$3)',[v.decisionId,ride,JSON.stringify(record)]);return record;
+ }),
  event:(ride,event,ctx)=>tx(async c=>{
   const o=await get(c,ride,true);authorize(o,ctx);check(id(event?.eventId),'Evento inválido');
   const fp=hash([ride,ctx.actorId,ctx.role,event]);
   const prior=(await c.query('SELECT fingerprint,result FROM '+events+' WHERE event_id=$1',[event.eventId])).rows[0];
   if(prior){check(prior.fingerprint===fp,'Conflito de idempotência');return prior.result;}
-  applyCompensationTransition(o,event,ctx,p);const v=safe(o);
+  const review=isReview(event.type);let effective=ctx;
+  if(review){const d=(await c.query('SELECT data FROM '+decisions+' WHERE decision_id=$1',[event.decisionId])).rows[0]?.data;
+   check(d&&!(await c.query('SELECT 1 FROM '+consumptions+' WHERE decision_id=$1',[event.decisionId])).rowCount,'Decisão ausente ou consumida');
+   effective=decisionContext(d,o,event,ctx);
+  }
+  applyCompensationTransition(o,event,effective,p);const v=safe(o);
   await c.query('INSERT INTO '+events+' VALUES($1,$2,$3,$4)',[event.eventId,ride,fp,JSON.stringify(v)]);
   await c.query('UPDATE '+table+' SET data=$2 WHERE ride_id=$1',[ride,JSON.stringify(o)]);
+  if(review)await c.query('INSERT INTO '+consumptions+' VALUES($1,$2)',[event.decisionId,event.eventId]);
   return v;
  })
  });
