@@ -20,4 +20,10 @@ class MapTest(unittest.TestCase):
     def test_duplicate_fails(self):
         root=ET.fromstring('<w:document xmlns:w="'+m.NS["w"]+'">'+make_table("AT_01")*2+'</w:document>')
         with self.assertRaises(ValueError):m.map_result_cells(root)
+    def test_evidence_gate(self):
+        b={"access_token":"[REDACTED]","expires_in":300,"token_type":"Bearer","scope":["pix.read"],"unknownScopeCount":0,"otherFields":"[REDACTED]"}
+        e={"mode":"sandbox_authenticated_attempt","case":"AT_01","documentSha256":m.SHA,"networkAttempted":True,"bankAuthenticated":True,"status":"response_validated","httpStatus":200,"responseBody":b}
+        self.assertEqual(m.validate_at01(e)["scope"],"pix.read")
+        for invalid in [dict(e,mode="simulated"),dict(e,bankAuthenticated=False),dict(e,httpStatus=401),dict(e,responseBody=dict(b,access_token="token")),dict(e,responseBody=dict(b,scope=["secret-value"]))]:
+            with self.assertRaises(ValueError):m.validate_at01(invalid)
 if __name__=="__main__": unittest.main()
