@@ -50,6 +50,8 @@ export function openCompensationLab({mode,path=':memory:',policy=defaultPolicy}=
  close(){db.close();},
  issue(snapshot,ctx){
   system(ctx);check(snapshot.cancelledAt<=ctx.now,'Cancelamento futuro');
+  // Reject real key even on exempt or inconsistent snapshots, before any persistence.
+  check(snapshot.key==null||typeof snapshot.key==='string'&&/^[a-z0-9._-]{1,35}@example\.invalid$/.test(snapshot.key),'Somente chave fictícia HML');
   const q=quoteCompensation(snapshot,p);
   // A fixture snapshot must bind the destination to the original, verified driver.
   if(q.amountCents>0)check(id(snapshot.keyVersion)&&snapshot.keyOwnerId===snapshot.driverId&&snapshot.keyVerified===true&&/^[a-z0-9._-]{1,35}@example\.invalid$/.test(snapshot.key),'Destino não verificado HML');

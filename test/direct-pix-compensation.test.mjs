@@ -24,6 +24,7 @@ test('persistent unique ride, beneficiary immutable, no real key, repeat safe',(
  b=openCompensationLab({mode:'simulation_only',path:join(dir,'state.sqlite')});assert.deepEqual(b.issue(snap(),ctx('system')),first);
  assert.throws(()=>b.issue(snap({fareCents:100}),ctx('system')));
  assert.throws(()=>b.issue(snap({rideId:'hml-other',key:'real@gmail.com'}),ctx('system')));
+ assert.throws(()=>b.issue(snap({key:'real@gmail.com',reason:'SAFETY'}),ctx('system')));
  assert.throws(()=>b.payment('hml-ride',ctx('driver')));
  assert.throws(()=>b.read('hml-ride',ctx('passenger',240000,{actorId:'hml-other'})));
  const pix=b.payment('hml-ride',ctx('passenger'));assert.equal(pix.payable,false);assert.equal(pix.brCode.slice(-4),crc16(pix.brCode.slice(0,-4)));assert.ok(pix.brCode.includes('54043.20'));assert.equal(pix.txid.length,25);
