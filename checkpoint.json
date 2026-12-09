@@ -1,8 +1,10 @@
 {
   "mode": "simulation_only",
   "fixture": "hml-c6-anchor-cas-20261208",
-  "seq": 0,
-  "phase": "PREPARED",
+  "seq": 1,
+  "phase": "CLAIMED",
+  "previousCommit": "fbf2a9ad4e76a4180de8ae1b72190e3d96173642",
+  "contender": "hml-worker-a",
   "networkAllowed": false,
   "bankAuthenticated": false
 }
