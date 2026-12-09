@@ -77,7 +77,8 @@ try{
   await until(()=>evaluate("document.getElementById('feeResult').textContent.includes('percentual menor')"));
   await evaluate("document.getElementById('feePanel').scrollIntoView();true");await capture('09-tarifas-documentais');
 
-  assert.ok(await evaluate("document.getElementById('c6CatalogRows').children.length===64&&!document.getElementById('auditPanel').hidden&&document.getElementById('providerCards').children.length===4"));
+  assert.ok(await evaluate("document.getElementById('c6CatalogRows').children.length===64&&!document.getElementById('auditPanel').hidden&&document.getElementById('providerCards').children.length===5"));
+  assert.ok(await evaluate("[...document.querySelectorAll('#providerCards article')].some(a=>a.querySelector('h3').textContent==='Mercado Pago'&&a.textContent.includes('Validação pendente')&&a.textContent.includes('Mensalidades próprias')&&a.textContent.includes('Emissão: Desativada'))"));
   await evaluate("document.getElementById('navToggle').click();true");assert.ok(await evaluate("document.getElementById('shell').classList.contains('collapsed')&&document.getElementById('navToggle').getAttribute('aria-expanded')==='false'"));
   await evaluate("document.getElementById('navToggle').click();document.querySelector('[data-kind=delivery]').click();true");assert.equal(await evaluate("document.getElementById('rows').children.length"),0);
   await evaluate("document.querySelector('[data-kind=ride]').click();true");assert.equal(await evaluate("document.getElementById('rows').children.length"),1);

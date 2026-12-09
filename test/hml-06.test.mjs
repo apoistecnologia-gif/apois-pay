@@ -6,6 +6,7 @@ import {makeServer} from '../src/server.mjs';
 import {quoteTariff} from '../src/tariffs.mjs';
 import {createAsaasSandboxReader} from '../src/asaas-sandbox.mjs';
 import {monitorSnapshot} from '../src/monitoring.mjs';
+import {assertReadOnlyProvider} from '../src/provider-readiness.mjs';
 const op={kind:'ride',totalCents:1500,feeCents:0,feePayerId:'hml-driver',recipients:[{id:'hml-driver',role:'driver',grossCents:1500}]};
 const tariff={id:'hml-pix-example',fixedCents:5,basisPoints:125,payerId:'hml-driver'};
 test('tarifa PSP fictícia: arredondamento inteiro, conservação e ausência de comissão',()=>{
@@ -28,7 +29,8 @@ test('API: monitoramento global restrito e cotação por modalidade',async t=>{
   assert.equal((await req('/v1/monitoring','rides')).status,403);
   assert.equal((await req('/v1/providers/readiness','rides')).status,403);
   const readiness=await (await req('/v1/providers/readiness','auditor')).json();
-  assert.equal(readiness.items.length,4);assert.ok(readiness.items.every(x=>!x.productionEnabled&&!x.externalWrites&&!x.authenticatedTest));
+  assert.equal(readiness.items.length,5);assert.ok(readiness.items.every(x=>!x.productionEnabled&&!x.externalWrites&&!x.authenticatedTest));
+  const mp=readiness.items.find(x=>x.provider==='mercadopago');assert.equal(mp.transport,'blocked');assert.equal(mp.purpose,'own_driver_membership');assert.equal(mp.credentialValidation,'pending');assert.equal(mp.issuanceEnabled,false);assert.equal(mp.automaticDebitAllowed,false);assert.equal(mp.custody,false);assert.equal(mp.split,'not_applicable');assert.throws(()=>assertReadOnlyProvider('mercadopago'));
   const res=await req('/v1/monitoring','auditor');assert.equal(res.status,200);const m=await res.json();
   assert.equal(m.byKind.ride.grossCents,'1500');assert.equal(m.queue.pending,1);assert.ok(m.queue.oldestCreatedAt);
   assert.equal((await req('/v1/tariffs/preview','deliveries',{operation:op,tariff})).status,403);
