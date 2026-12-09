@@ -75,13 +75,13 @@ Não alterar apps ativos nesta rodada. Implementação e homologação física p
 
 
 ## Pix direto da corrida — contrato HML (09/12/2026)
-- Implementação isolada inicial em SQLite para a sequência aceite do motorista → confirmação de disponibilidade do passageiro → apresentação de um único Pix direto ao motorista → declaração do passageiro → declaração de recebimento do motorista → PIN validado pelo servidor para iniciar.
-- Tarifa e destinatário são snapshots imutáveis; TXID idempotente; sem custódia, comissão, PSP, banco ou integração aos apps. BR Code sintético .invalid, estático, não pagável; QR visual ainda não implementado.
-- Cancelamento depois da emissão preserva o risco de QR copiado e exige revisão; não reatribui o mesmo pedido nem reemite. Compensação segue trilho separado e HML.
-- Próximos: CI, PostgreSQL HML/concorrência/backup, vetores oficiais de BR Code, chave real por validação autorizada, integração Motorista e homologação física; Cliente somente depois.
+- Implementados laboratório SQLite e adaptador PostgreSQL descartável (migration 022) para a sequência aceite do motorista → confirmação de disponibilidade do passageiro → apresentação de um único Pix direto ao motorista → declaração do passageiro → declaração de recebimento do motorista → PIN validado pelo servidor para iniciar.
+- Snapshots imutáveis de tarifa/destinatário, TXID idempotente, eventos append-only, row lock PostgreSQL, concorrência, revisão e backup/restore. CI push 48424583468 e PR 48424592229 aprovadas (4/4 jobs cada; Node 22/24, PostgreSQL HML e browser HML).
+- BR Code sintético .invalid, estático, não pagável; QR visual ainda não implementado. Cancelamento após emissão preserva o risco de QR copiado e exige revisão; não reatribui o mesmo pedido nem reemite. Compensação segue trilho separado e HML.
+- Próximos: vetores oficiais de BR Code e renderização QR, validação autorizada de titularidade real, ambiente segregado/RLS/ACL, integração Motorista e homologação física; Cliente somente depois.
 
 
 ## Persistência PostgreSQL HML do Pix direto (09/12/2026)
-- Migration 022 e adaptador PostgreSQL descartável planejados para reproduzir o contrato SQLite: criação idempotente, aceite, disponibilidade, um Pix, declarações, PIN, cancelamento/revisão/devolução.
-- Row lock por corrida, unicidade de ride/request/TXID/evento, snapshots de tarifa/destinatário imutáveis, eventos append-only e vínculo transacional evento/versão. Nenhuma rede bancária, chave real ou integração de app.
-- Homologar CI Node 22/24, PostgreSQL, concorrência, ACL, backup/restore antes de considerar o gate concluído.
+- Migration 022 e adaptador PostgreSQL descartável implementados e aprovados: criação idempotente, aceite, disponibilidade, um Pix, declarações, PIN, cancelamento/revisão/devolução.
+- Row lock por corrida, unicidade de ride/request/TXID/evento, snapshots de tarifa/destinatário imutáveis, eventos append-only e vínculo transacional evento/versão. CI PostgreSQL, concorrência, ACL e backup/restore aprovados. Nenhuma rede bancária, chave real ou integração de app.
+- Gate de persistência HML concluído; permanecem vetores oficiais/QR visual, titularidade real e integração Motorista com homologação física.

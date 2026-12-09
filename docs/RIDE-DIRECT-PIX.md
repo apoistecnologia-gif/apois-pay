@@ -36,7 +36,7 @@ A devolução é registrada como declaração do motorista e reconhecimento do p
 
 ## Próximos gates
 1. Validar o contrato com vetores independentes/oficiais do BR Code e a renderização QR no aplicativo.
-2. Implementar persistência PostgreSQL HML e concorrência multiprocesso para este ciclo, com migration e backup/restore.
+2. [CONCLUÍDO EM HML] Implementada persistência PostgreSQL (migration 022), row locks, idempotência concorrente, ACL, eventos append-only e backup/restore; CI 48424583468 e 48424592229 aprovadas.
 3. Integrar ao backend/app Motorista somente após titularidade da chave validada por mecanismo autorizado e ambiente HML segregado/RLS/ACL.
 4. Homologar fisicamente no Motorista; somente depois integrar Cliente.
 5. Finalizar telemetria e o trilho separado de compensação por cancelamento, mantendo os parâmetros HML fora de produção até revisão jurídica e decisão comercial.
@@ -45,5 +45,5 @@ A devolução é registrada como declaração do motorista e reconhecimento do p
 Nenhuma etapa deste laboratório representa homologação bancária, confirmação de pagamento ou autorização de produção.
 
 
-## Persistência PostgreSQL HML — rodada seguinte
-O adaptador PG e a migration 022 espelham o contrato SQLite em banco PostgreSQL descartável, com lock por corrida, idempotência, eventos append-only e guardas de snapshot. Só considerar aprovado após CI Node 22/24, PostgreSQL, concorrência, ACL e backup/restore. Nenhuma integração bancária ou de aplicativo é habilitada.
+## Persistência PostgreSQL HML — concluída em laboratório
+O adaptador PG e a migration 022 espelham o contrato SQLite em banco PostgreSQL descartável, com lock por corrida, idempotência, eventos append-only e guardas de snapshot. CI push 48424583468 e PR 48424592229 aprovadas: Node 22/24, PostgreSQL, concorrência, ACL, browser HML e backup/restore. Permanecem bloqueados banco produtivo, integração bancária e integração de aplicativos.
