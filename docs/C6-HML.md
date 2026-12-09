@@ -78,3 +78,6 @@ Não alterar apps ativos nesta rodada. Implementação e homologação física p
 
 ## Retomada mensalidades — 08/12/2026
 Reabertos os textos do roteiro pp.63–66 e OpenAPI Pix Automático1.0.0, Pix3.0.1 e auth1.1.3. Ver docs/C6-MONTHLY-READINESS.md para divergências, gates, diagnóstico e código offline. A criação anterior permanece sem repetição. Nenhuma nova chamada bancária nesta rodada; não equivale a homologação. Não copiar exemplos de identificadores pessoais. Decisão de Pix direto vigente no documento mestre.
+
+## Matriz revisada e consulta técnica — 08/12/2026
+Ver docs/C6-HOMOLOGATION-MATRIX.md e docs/C6-TECHNICAL-QUESTIONS-DRAFT.md. 63 tabelas, 14 casos com evidência histórica de sandbox, 10 HTTP/forma validados (AT_01 ressalva de prazo), 4 divergências/falha/schema, 49 sem evidência. Reaberto texto original e logs históricos; não materializado DOCX nem recuperado novo hash do original. Não preencher mocks; rascunho não enviado. Não repetir escrita anterior. Sem novas operações bancárias.
