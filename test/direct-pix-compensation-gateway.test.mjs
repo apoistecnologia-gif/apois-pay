@@ -98,11 +98,19 @@ async function scenario(store,tag){
   assert.equal((await post(passenger,'REFUND_ACKNOWLEDGED','ack2',acknowledgment)).status,409);
   const reviewCase=(await req(detail,'hml-auditor')).data;
   assert.equal(reviewCase.paymentClaims.length,5);assert.equal(reviewCase.refundClaims[0].acknowledgedAt,now);assert.equal(reviewCase.driverDisputes.length,1);assert.equal(reviewCase.bankVerified,false);
+  assert.equal(reviewCase.chargeReview,true);assert.equal(reviewCase.refundReview,true);assert.equal(reviewCase.refundAcknowledgedCount,1);
+  assert.ok((await req(admin+'?review=refund','hml-auditor')).data.items.some(x=>x.rideId===ride));
+  assert.ok((await req(admin+'?review=charge','hml-auditor')).data.items.some(x=>x.rideId===ride));
+  assert.equal((await req(admin+'?review=bad','hml-auditor')).status,409);
   const blocked=await decision('REVIEW_UPHOLD',reviewCase.caseVersion,'protocol-uphold');
   assert.equal((await post('hml-reviewer','REVIEW_UPHOLD','uphold',{decisionId:blocked})).status,409);
   assert.equal((await req(base+'/pix',passenger)).status,409);
   const protocolAudit=(await req(detail+'/history?kind=events','hml-auditor')).data.items.find(x=>x.type==='REFUND_DECLARED');
   assert.equal(protocolAudit.protocol.amountCents,200);assert.equal(protocolAudit.actorId,driver);
+  const close=await decision('REVIEW_WAIVE',reviewCase.caseVersion,'protocol-close',true);
+  assert.equal((await post('hml-reviewer','REVIEW_WAIVE','close',{decisionId:close})).status,200);
+  assert.ok(!(await req(admin+'?review=charge','hml-auditor')).data.items.some(x=>x.rideId===ride));
+  assert.ok((await req(admin+'?review=refund','hml-auditor')).data.items.some(x=>x.rideId===ride));
   const html=await fetch(origin+'/hml/admin');assert.equal(html.status,200);assert.match(html.headers.get('content-security-policy'),/frame-ancestors 'none'/);assert.match(await html.text(),/Central de compensações/);
  }finally{await gateway.close();}
 }

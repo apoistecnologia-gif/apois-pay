@@ -29,8 +29,8 @@ export function openPgCompensationLab({mode,password,policy=defaultPolicy}={}){
  payment:(ride,ctx)=>tx(async c=>{const o=await get(c,ride);authorize(o,ctx);check(ctx.role==='passenger'&&o.status==='PENDING','Pix indisponível');return {mode,amountCents:o.amountCents,txid:o.txid,brCode:syntheticBrCode(o),payable:false,bankVerified:false};}),
  admission:(passenger,ctx)=>tx(async c=>{authorize({passengerId:passenger},ctx);check(ctx.role==='passenger'&&id(passenger),'Ator não autorizado');const rows=(await c.query('SELECT data FROM '+table+' WHERE passenger_id=$1',[passenger])).rows.map(x=>x.data.status);return {allowed:!rows.includes('PENDING'),pendingCount:rows.filter(x=>x==='PENDING').length,reviewCount:rows.filter(x=>['PAYMENT_REPORTED','DISPUTED','REVIEW_REQUIRED'].includes(x)).length};}),
  reviewQueue:ctx=>tx(async c=>{check(ctx?.mode===mode&&ctx.role==='reviewer'&&ctx.actorId==='hml-reviewer'&&Number.isSafeInteger(ctx.now)&&ctx.now>=0,'Ator não autorizado');return (await c.query("SELECT data FROM "+table+" WHERE data->>'status' IN ('PAYMENT_REPORTED','DISPUTED','REVIEW_REQUIRED') ORDER BY (data->>'createdAt')::bigint,ride_id LIMIT 100")).rows.map(x=>safe(x.data));}),
- adminList:(q,ctx)=>tx(async c=>{adminAuth(ctx);const {after,limit,status,reason}=pageOptions(q);
-  const rows=(await c.query("SELECT data FROM "+table+" WHERE ride_id>$1 AND ($2='' OR data->>'status'=$2) AND ($3='' OR data->>'reason'=$3) ORDER BY ride_id LIMIT $4",[after,status,reason,limit+1])).rows;
+ adminList:(q,ctx)=>tx(async c=>{adminAuth(ctx);const {after,limit,status,reason,review}=pageOptions(q);
+  const rows=(await c.query("SELECT data FROM "+table+" WHERE ride_id>$1 AND ($2='' OR data->>'status'=$2) AND ($3='' OR data->>'reason'=$3) AND ($4='' OR ($4='charge' AND data->>'status' IN ('PAYMENT_REPORTED','DISPUTED','REVIEW_REQUIRED')) OR ($4='refund' AND jsonb_array_length(COALESCE(data->'refundClaims','[]'))>0)) ORDER BY ride_id LIMIT $5",[after,status,reason,review,limit+1])).rows;
   return page(rows.map(x=>caseView(x.data)),limit,'rideId');
  }),
  adminRead:(ride,ctx)=>tx(async c=>{adminAuth(ctx);return caseView(await get(c,ride));}),
@@ -67,8 +67,8 @@ export function openPgCompensationLab({mode,password,policy=defaultPolicy}={}){
   }
   const previousStatus=o.status;applyCompensationTransition(o,event,effective,p);const v=safe(o);
   await c.query('INSERT INTO '+events+' VALUES($1,$2,$3,$4)',[event.eventId,ride,fp,JSON.stringify(v)]);
-  await c.query('UPDATE '+table+' SET data=$2 WHERE ride_id=$1',[ride,JSON.stringify(o)]);
   await c.query('INSERT INTO '+audit+' VALUES($1,$2)',[event.eventId,JSON.stringify(auditRecord(o,event,ctx,previousStatus))]);
+  await c.query('UPDATE '+table+' SET data=$2 WHERE ride_id=$1',[ride,JSON.stringify(o)]);
   if(review)await c.query('INSERT INTO '+consumptions+' VALUES($1,$2)',[event.decisionId,event.eventId]);
   return v;
  })

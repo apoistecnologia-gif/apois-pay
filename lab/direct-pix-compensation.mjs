@@ -66,6 +66,28 @@ export function openCompensationLab({mode,path=':memory:',policy=defaultPolicy}=
  CREATE TRIGGER IF NOT EXISTS comp_audit_no_delete BEFORE DELETE ON event_audit BEGIN SELECT RAISE(ABORT,'append only'); END;
  CREATE TRIGGER IF NOT EXISTS comp_receipts_no_update BEFORE UPDATE ON notification_receipts BEGIN SELECT RAISE(ABORT,'append only'); END;
  CREATE TRIGGER IF NOT EXISTS comp_receipts_no_delete BEFORE DELETE ON notification_receipts BEGIN SELECT RAISE(ABORT,'append only'); END;`);
+ db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS comp_event_version ON events(ride_id,json_extract(data,'$.caseVersion')) WHERE json_type(data,'$.caseVersion')='integer';
+ CREATE TRIGGER IF NOT EXISTS comp_audit_binding BEFORE INSERT ON event_audit WHEN NOT EXISTS(
+ SELECT 1 FROM events e JOIN obligations o USING(ride_id)
+ WHERE e.event_id=NEW.event_id AND json_extract(e.data,'$.rideId')=o.ride_id
+ AND json_extract(e.data,'$.passengerId')=o.passenger_id AND json_extract(e.data,'$.driverId')=o.driver_id
+ AND json_extract(NEW.data,'$.caseVersion')=COALESCE(json_extract(o.data,'$.caseVersion'),0)+1
+ AND json_extract(NEW.data,'$.caseVersion')=json_extract(e.data,'$.caseVersion')
+ AND json_extract(NEW.data,'$.at')=json_extract(e.data,'$.updatedAt')
+ AND json_extract(NEW.data,'$.at')>=json_extract(o.data,'$.updatedAt')
+ AND json_extract(NEW.data,'$.previousStatus')=json_extract(o.data,'$.status')
+ AND json_extract(NEW.data,'$.actorRole')=CASE json_extract(NEW.data,'$.type') WHEN 'REPORT_PAYMENT' THEN 'passenger' WHEN 'DISPUTE' THEN 'passenger' WHEN 'REPORT_PAYMENT_EXCEPTION' THEN 'passenger' WHEN 'REFUND_ACKNOWLEDGED' THEN 'passenger' WHEN 'ACK_PAYMENT' THEN 'driver' WHEN 'DRIVER_DISPUTE' THEN 'driver' WHEN 'REFUND_DECLARED' THEN 'driver' WHEN 'ESCALATE' THEN 'system' WHEN 'REVIEW_WAIVE' THEN 'reviewer' WHEN 'REVIEW_SETTLED' THEN 'reviewer' WHEN 'REVIEW_UPHOLD' THEN 'reviewer' END
+ AND json_extract(NEW.data,'$.actorId')=CASE json_extract(NEW.data,'$.actorRole') WHEN 'passenger' THEN o.passenger_id WHEN 'driver' THEN o.driver_id WHEN 'system' THEN 'hml-system' WHEN 'reviewer' THEN 'hml-reviewer' END
+ AND json_extract(e.data,'$.status')=CASE json_extract(NEW.data,'$.type') WHEN 'REPORT_PAYMENT' THEN 'PAYMENT_REPORTED' WHEN 'ACK_PAYMENT' THEN 'DRIVER_DECLARED_RECEIVED' WHEN 'DISPUTE' THEN 'DISPUTED' WHEN 'REVIEW_UPHOLD' THEN 'PENDING' WHEN 'REVIEW_WAIVE' THEN 'WAIVED' WHEN 'REVIEW_SETTLED' THEN 'REVIEW_DECLARED_SETTLED' ELSE 'REVIEW_REQUIRED' END
+ AND (json_extract(NEW.data,'$.actorRole')<>'reviewer' OR EXISTS(SELECT 1 FROM admin_decisions d WHERE d.ride_id=e.ride_id AND d.decision_id=json_extract(NEW.data,'$.decisionId') AND d.decision_id=json_extract(e.data,'$.decisionId') AND json_extract(d.data,'$.type')=json_extract(NEW.data,'$.type') AND json_extract(d.data,'$.caseVersion')+1=json_extract(NEW.data,'$.caseVersion')))
+ ) BEGIN SELECT RAISE(ABORT,'audit binding mismatch'); END;
+ CREATE TRIGGER IF NOT EXISTS comp_version_guard BEFORE UPDATE ON obligations WHEN json_extract(NEW.data,'$.evidenceRef') IS json_extract(OLD.data,'$.evidenceRef') AND (
+ json_extract(NEW.data,'$.caseVersion') IS NOT COALESCE(json_extract(OLD.data,'$.caseVersion'),0)+1 OR json_extract(NEW.data,'$.updatedAt')<json_extract(OLD.data,'$.updatedAt') OR NOT EXISTS(
+ SELECT 1 FROM events e JOIN event_audit a USING(event_id) WHERE e.ride_id=NEW.ride_id AND json(e.data)=json(json_remove(NEW.data,'$.key')) AND json_extract(a.data,'$.caseVersion')=json_extract(NEW.data,'$.caseVersion') AND json_extract(a.data,'$.previousStatus')=json_extract(OLD.data,'$.status'))
+ OR EXISTS(SELECT 1 FROM json_each(OLD.data,'$.paymentClaims') p WHERE NOT EXISTS(SELECT 1 FROM json_each(NEW.data,'$.paymentClaims') n WHERE json(n.value)=json(p.value)))
+ OR EXISTS(SELECT 1 FROM json_each(OLD.data,'$.driverDisputes') p WHERE NOT EXISTS(SELECT 1 FROM json_each(NEW.data,'$.driverDisputes') n WHERE json(n.value)=json(p.value)))
+ OR EXISTS(SELECT 1 FROM json_each(OLD.data,'$.refundClaims') p WHERE NOT EXISTS(SELECT 1 FROM json_each(NEW.data,'$.refundClaims') n WHERE json(json_remove(n.value,'$.acknowledgedAt'))=json(json_remove(p.value,'$.acknowledgedAt')) AND (json_extract(n.value,'$.acknowledgedAt') IS json_extract(p.value,'$.acknowledgedAt') OR (json_extract(p.value,'$.acknowledgedAt') IS NULL AND json_extract(n.value,'$.acknowledgedAt')>=json_extract(p.value,'$.declaredAt')))))
+ ) BEGIN SELECT RAISE(ABORT,'version or audit mismatch'); END;`);
  const get=rideId=>{const row=db.prepare('SELECT data FROM obligations WHERE ride_id=?').get(rideId);return row?JSON.parse(row.data):null;};
  const transaction=fn=>{db.exec('BEGIN IMMEDIATE');try{const result=fn();db.exec('COMMIT');return result;}catch(e){db.exec('ROLLBACK');throw e;}};
  const system=(ctx)=>check(ctx?.mode===mode&&ctx.role==='system'&&ctx.actorId==='hml-system'&&int(ctx.now),'Contexto HML inválido');
@@ -102,8 +124,8 @@ export function openCompensationLab({mode,path=':memory:',policy=defaultPolicy}=
   check(ctx?.mode===mode&&ctx.role==='reviewer'&&ctx.actorId==='hml-reviewer'&&int(ctx.now),'Ator não autorizado');
   return db.prepare("SELECT data FROM obligations WHERE json_extract(data,'$.status') IN ('PAYMENT_REPORTED','DISPUTED','REVIEW_REQUIRED') ORDER BY json_extract(data,'$.createdAt'),ride_id LIMIT 100").all().map(x=>publicView(JSON.parse(x.data)));
  },
- adminList(q,ctx){adminAuth(ctx);const {after,limit,status,reason}=pageOptions(q);
-  const rows=db.prepare("SELECT data FROM obligations WHERE ride_id>? AND (?='' OR json_extract(data,'$.status')=?) AND (?='' OR json_extract(data,'$.reason')=?) ORDER BY ride_id LIMIT ?").all(after,status,status,reason,reason,limit+1);
+ adminList(q,ctx){adminAuth(ctx);const {after,limit,status,reason,review}=pageOptions(q);
+  const rows=db.prepare("SELECT data FROM obligations WHERE ride_id>? AND (?='' OR json_extract(data,'$.status')=?) AND (?='' OR json_extract(data,'$.reason')=?) AND (?='' OR (?='charge' AND json_extract(data,'$.status') IN ('PAYMENT_REPORTED','DISPUTED','REVIEW_REQUIRED')) OR (?='refund' AND COALESCE(json_array_length(data,'$.refundClaims'),0)>0)) ORDER BY ride_id LIMIT ?").all(after,status,status,reason,reason,review,review,review,limit+1);
   return page(rows.map(x=>caseView(JSON.parse(x.data))),limit,'rideId');
  },
  adminRead(ride,ctx){adminAuth(ctx);const o=get(ride);check(o,'Não encontrado');return caseView(o);},
@@ -136,8 +158,8 @@ export function openCompensationLab({mode,path=':memory:',policy=defaultPolicy}=
    if(prior){check(prior.fingerprint===fingerprint,'Conflito de idempotência');return JSON.parse(prior.data);}
    const review=isReview(event.type);let effective=ctx;
    if(review){const row=db.prepare('SELECT data FROM admin_decisions WHERE decision_id=?').get(event.decisionId);check(row&&!db.prepare('SELECT 1 FROM admin_decision_consumptions WHERE decision_id=?').get(event.decisionId),'Decisão ausente ou consumida');effective=decisionContext(JSON.parse(row.data),o,event,ctx);}
-   const previousStatus=o.status;applyCompensationTransition(o,event,effective,p);save(o);const v=publicView(o);db.prepare('INSERT INTO events VALUES (?,?,?,?)').run(event.eventId,fingerprint,rideId,JSON.stringify(v));
-   db.prepare('INSERT INTO event_audit VALUES (?,?)').run(event.eventId,JSON.stringify(auditRecord(o,event,ctx,previousStatus)));
+   const previousStatus=o.status;applyCompensationTransition(o,event,effective,p);const v=publicView(o);db.prepare('INSERT INTO events VALUES (?,?,?,?)').run(event.eventId,fingerprint,rideId,JSON.stringify(v));
+   db.prepare('INSERT INTO event_audit VALUES (?,?)').run(event.eventId,JSON.stringify(auditRecord(o,event,ctx,previousStatus)));save(o);
    if(review)db.prepare('INSERT INTO admin_decision_consumptions VALUES (?,?)').run(event.decisionId,event.eventId);
    return v;
   });

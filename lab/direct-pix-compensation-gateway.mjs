@@ -35,7 +35,7 @@ export function makeCompensationGateway({mode,store,publicKey,actors,clock=Date.
    const ctx=auth(req.headers.authorization);if(!ctx)return send(res,401,{error:'unauthorized'});
    if(raw.startsWith('/hml/admin/')){
     if(!['reviewer','auditor'].includes(ctx.role))return send(res,403,{error:'forbidden'});
-    const u=new URL(raw,'http://127.0.0.1'),q={};for(const [k,v] of u.searchParams){check(!Object.hasOwn(q,k)&&['status','reason','after','limit','kind'].includes(k),'Filtro inválido');q[k]=k==='limit'&&/^\d{1,3}$/.test(v)?Number(v):v;}
+    const u=new URL(raw,'http://127.0.0.1'),q={};for(const [k,v] of u.searchParams){check(!Object.hasOwn(q,k)&&['status','reason','after','limit','kind','review'].includes(k),'Filtro inválido');q[k]=k==='limit'&&/^\d{1,3}$/.test(v)?Number(v):v;}
     const m=/^\/hml\/admin\/cases\/(hml-[A-Za-z0-9_-]{1,80})(?:\/(history|decisions))?$/.exec(u.pathname);
     if(req.method==='GET'){
      check(!req.headers['transfer-encoding']&&Number(req.headers['content-length']??0)===0,'Formato');
