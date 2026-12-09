@@ -1,3 +1,4 @@
+import {monthlyReservationInput,monthlyReservationView,assertReservationMatch} from './monthly-pix-reservation.mjs';
 import {DatabaseSync} from 'node:sqlite';
 import {randomUUID,createHash} from 'node:crypto';
 import {installFinancial} from './financial.mjs';
@@ -56,13 +57,28 @@ CREATE TRIGGER IF NOT EXISTS c6_subscriptions_no_update BEFORE UPDATE ON c6_subs
 CREATE TRIGGER IF NOT EXISTS c6_subscriptions_no_delete BEFORE DELETE ON c6_subscriptions BEGIN SELECT RAISE(ABORT,'C6 append only'); END;
 CREATE TRIGGER IF NOT EXISTS c6_subscription_events_no_update BEFORE UPDATE ON c6_subscription_events BEGIN SELECT RAISE(ABORT,'C6 append only'); END;
 CREATE TRIGGER IF NOT EXISTS c6_subscription_events_no_delete BEFORE DELETE ON c6_subscription_events BEGIN SELECT RAISE(ABORT,'C6 append only'); END;`);
+  db.exec(`CREATE TABLE IF NOT EXISTS monthly_pix_reservations(
+ reference TEXT NOT NULL PRIMARY KEY REFERENCES c6_subscriptions(reference),
+ obligation_key TEXT NOT NULL UNIQUE CHECK(length(obligation_key)=64 AND obligation_key NOT GLOB '*[^0-9a-f]*'),
+ snapshot_hash TEXT NOT NULL UNIQUE CHECK(length(snapshot_hash)=64 AND snapshot_hash NOT GLOB '*[^0-9a-f]*'),
+ provider TEXT NOT NULL CHECK(provider IN ('mercadopago','c6bank')),
+ external_reference TEXT NOT NULL UNIQUE,
+ CHECK(reference='hml-monthly-'||substr(obligation_key,1,32)),
+ CHECK(external_reference=(CASE provider WHEN 'mercadopago' THEN 'hml-mp-' ELSE 'hml-c6-' END)||substr(obligation_key,1,32)));
+CREATE TRIGGER IF NOT EXISTS monthly_pix_no_update BEFORE UPDATE ON monthly_pix_reservations BEGIN SELECT RAISE(ABORT,'monthly reservation immutable'); END;
+CREATE TRIGGER IF NOT EXISTS monthly_pix_no_delete BEFORE DELETE ON monthly_pix_reservations BEGIN SELECT RAISE(ABORT,'monthly reservation immutable'); END;
+CREATE TRIGGER IF NOT EXISTS monthly_pix_binding BEFORE INSERT ON monthly_pix_reservations WHEN NOT EXISTS(SELECT 1 FROM c6_subscriptions s WHERE s.reference=NEW.reference AND s.amount_cents=9990 AND substr(s.due_date,1,7)=s.period) OR EXISTS(SELECT 1 FROM c6_subscription_events WHERE reference=NEW.reference) OR EXISTS(SELECT 1 FROM c6_subscription_renewals WHERE reference=NEW.reference OR previous_reference=NEW.reference) BEGIN SELECT RAISE(ABORT,'monthly reservation binding'); END;
+CREATE TRIGGER IF NOT EXISTS monthly_pix_guard_c6_events BEFORE INSERT ON c6_subscription_events WHEN EXISTS(SELECT 1 FROM monthly_pix_reservations WHERE reference=NEW.reference) BEGIN SELECT RAISE(ABORT,'monthly reservation not C6 journal'); END;
+CREATE TRIGGER IF NOT EXISTS monthly_pix_guard_c6_renewal BEFORE INSERT ON c6_subscription_renewals WHEN EXISTS(SELECT 1 FROM monthly_pix_reservations WHERE reference=NEW.reference OR reference=NEW.previous_reference) BEGIN SELECT RAISE(ABORT,'monthly reservation not C6 renewal'); END;
+`);
   const now=()=>new Date().toISOString();
   const tx=fn=>{db.exec('BEGIN IMMEDIATE');try{const value=fn();db.exec('COMMIT');return value;}catch(e){db.exec('ROLLBACK');throw e;}};
   const audit=(action,target)=>db.prepare('INSERT INTO audit(action,target,created_at,actor) VALUES(?,?,?,?)').run(action,target,now(),currentActor());
   const recipient=id=>db.prepare('SELECT id,role,active,created_at FROM recipients WHERE id=?').get(id);
   const serialize=row=>({id:row.id,reference:row.reference,createdAt:row.created_at,...JSON.parse(row.payload)});
   const financial=installFinancial(db,{tx,audit,serialize,Conflict,Missing,requireFinancialProfile});
-  const sub=id=>{const r=db.prepare('SELECT * FROM c6_subscriptions WHERE reference=?').get(id);if(!r)throw new Missing('Mensalidade fictícia não encontrada');return r;};
+  const reserved=id=>db.prepare('SELECT s.*,m.provider,m.obligation_key,m.snapshot_hash,m.external_reference FROM c6_subscriptions s JOIN monthly_pix_reservations m USING(reference) WHERE s.reference=?').get(id);
+  const sub=id=>{if(reserved(id))throw new Conflict('Reserva multibanco fora do diário C6');const r=db.prepare('SELECT * FROM c6_subscriptions WHERE reference=?').get(id);if(!r)throw new Missing('Mensalidade fictícia não encontrada');return r;};
   const events=id=>db.prepare('SELECT * FROM c6_subscription_events WHERE reference=? ORDER BY seq').all(id);
   const view=(id,today)=>({...subscriptionView(sub(id),events(id),today),previousReference:db.prepare('SELECT previous_reference FROM c6_subscription_renewals WHERE reference=?').get(id)?.previous_reference??null});
   const event=(input,type)=>tx(()=>{
@@ -88,6 +104,13 @@ CREATE TRIGGER IF NOT EXISTS c6_subscription_events_no_delete BEFORE DELETE ON c
     },
     listC6Attempts(after=0){cursorInput(after);return db.prepare('SELECT * FROM c6_mock_attempts WHERE seq>? ORDER BY seq LIMIT 100').all(after).map(attemptView);},
     c6AttemptSummary(){return Object.fromEntries(db.prepare('SELECT status,count(*) AS n FROM c6_mock_attempts GROUP BY status').all().map(r=>[r.status,r.n]));},
+    reserveMonthlyPix(input){const p=monthlyReservationInput(input);return tx(()=>{
+      const old=db.prepare('SELECT * FROM c6_subscriptions WHERE reference=? OR (partner_id=? AND period=?)').all(p.reference,p.partnerId,p.period);
+      if(old.length){const r=old.length===1&&reserved(old[0].reference);if(!r)throw new Conflict('Competência já cadastrada');return {...assertReservationMatch(r,p,Conflict),replayed:true};}
+      db.prepare('INSERT INTO c6_subscriptions VALUES(?,?,?,?,?,?)').run(p.reference,p.partnerId,p.period,p.amountCents,p.dueDate,now());
+      db.prepare('INSERT INTO monthly_pix_reservations VALUES(?,?,?,?,?)').run(p.reference,p.obligationKey,p.snapshotHash,p.provider,p.externalReference);audit('monthly.pix_reserved',p.reference);return {...monthlyReservationView(reserved(p.reference)),replayed:false};
+    });},
+    getMonthlyPixReservation(id){const r=reserved(localId(id));if(!r)throw new Missing('Reserva mensal não encontrada');return monthlyReservationView(r);},
     registerC6Subscription(input){const p=subscriptionInput(input);return tx(()=>{
       const old=db.prepare('SELECT * FROM c6_subscriptions WHERE reference=? OR (partner_id=? AND period=?)').all(p.reference,p.partnerId,p.period);
       if(old.length){const r=old[0];if(old.length!==1||r.reference!==p.reference||r.partner_id!==p.partnerId||r.period!==p.period||r.amount_cents!==p.amountCents||r.due_date!==p.dueDate)throw new Conflict('Mensalidade já cadastrada');return {...view(p.reference),replayed:true};}
@@ -103,9 +126,9 @@ CREATE TRIGGER IF NOT EXISTS c6_subscription_events_no_delete BEFORE DELETE ON c
     recordC6Consent(input){return event(consentInput(input),'consent');},
     recordC6Receipt(input){return event(receiptInput(input),'receipt');},
     getC6Subscription(id){return view(localId(id));},
-    queryC6Subscriptions(q={},today=new Date().toISOString().slice(0,10)){const p=monthlyQuery(q);return tx(()=>monthlyPage(db.prepare("SELECT reference FROM c6_subscriptions WHERE reference>? AND (?='' OR partner_id=?) AND (?='' OR period=?) AND (?='' OR due_date>=?) AND (?='' OR due_date<=?) ORDER BY reference LIMIT ?").all(p.after,p.partnerId,p.partnerId,p.period,p.period,p.dueFrom,p.dueFrom,p.dueTo,p.dueTo,p.limit+1).map(r=>view(r.reference,today)),p.limit,'reference'));},
+    queryC6Subscriptions(q={},today=new Date().toISOString().slice(0,10)){const p=monthlyQuery(q);return tx(()=>monthlyPage(db.prepare("SELECT reference FROM c6_subscriptions WHERE reference NOT IN (SELECT reference FROM monthly_pix_reservations) AND reference>? AND (?='' OR partner_id=?) AND (?='' OR period=?) AND (?='' OR due_date>=?) AND (?='' OR due_date<=?) ORDER BY reference LIMIT ?").all(p.after,p.partnerId,p.partnerId,p.period,p.period,p.dueFrom,p.dueFrom,p.dueTo,p.dueTo,p.limit+1).map(r=>view(r.reference,today)),p.limit,'reference'));},
     getC6SubscriptionHistory(id,q={}){localId(id);const p=monthlyHistoryQuery(q);return tx(()=>{const subscription=view(id);return {subscription,...monthlyPage(db.prepare('SELECT * FROM c6_subscription_events WHERE reference=? AND seq>? ORDER BY seq LIMIT ?').all(id,p.after,p.limit+1).map(monthlyHistoryView),p.limit,'seq')};});},
-    listC6Subscriptions(after=''){if(after!=='')localId(after);return db.prepare('SELECT reference FROM c6_subscriptions WHERE reference>? ORDER BY reference LIMIT 100').all(after).map(r=>view(r.reference));},
+    listC6Subscriptions(after=''){if(after!=='')localId(after);return db.prepare('SELECT reference FROM c6_subscriptions WHERE reference NOT IN (SELECT reference FROM monthly_pix_reservations) AND reference>? ORDER BY reference LIMIT 100').all(after).map(r=>view(r.reference));},
     consumeOperatorStep(id,step){
       if(!/^hml-op-[A-Za-z0-9_-]{1,64}$/.test(id)||!Number.isSafeInteger(step)||step<0)fail('Operador inválido');
       return tx(()=>{

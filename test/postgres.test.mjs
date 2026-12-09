@@ -239,3 +239,17 @@ test('PG C6 renewal concurrency and persistence',{skip:!enabled},async()=>{const
  const {Pool}=await import('pg');const pool=new Pool({host:'127.0.0.1',port:55432,database:'apois_pay_hml',user:'apois_pay_app',password:config.password});const c=await pool.connect();try{await c.query('SET ROLE apois_pay_runtime');for(const privilege of ['UPDATE','DELETE','TRUNCATE'])assert.equal((await c.query("SELECT has_table_privilege(current_user,'apois_pay_hml.c6_subscription_renewals',$1) AS allowed",[privilege])).rows[0].allowed,false);}finally{c.release();await pool.end();}
 
  }finally{await s.close();}});
+
+test('PG monthly reservation: concurrent retry, provider conflict and C6 isolation',{skip:!enabled},async()=>{
+ const config={password:process.env.APOIS_PAY_HML_APP_PASSWORD};let s=await openPostgresStore(config);
+ const input={partnerId:'hml-reserve-postgres',period:'2026-12',dueDate:'2026-12-15',planId:'driver',provider:'mercadopago'};
+ try{
+  const rs=await Promise.all(Array.from({length:8},()=>s.reserveMonthlyPix(input)));assert.equal(rs.filter(x=>!x.replayed).length,1);const first=rs[0];assert.equal(first.amountCents,9990);assert.ok(rs.every(x=>x.reference===first.reference&&!x.accessGranted&&!x.issuanceEnabled));
+  await assert.rejects(s.reserveMonthlyPix({...input,provider:'c6bank'}),Conflict);
+  await assert.rejects(s.recordC6Consent({eventId:'hml-pg-reserved-event',reference:first.reference,consent:'granted'}),Conflict);
+  await assert.rejects(s.registerC6Subscription({reference:'hml-pg-reserve-other',partnerId:input.partnerId,period:input.period,dueDate:input.dueDate,amountCents:9990}),Conflict);
+  assert.equal((await s.queryC6Subscriptions({partnerId:input.partnerId})).items.length,0);
+  await s.close();s=null;s=await openPostgresStore(config);assert.equal((await s.getMonthlyPixReservation(first.reference)).provider,'mercadopago');assert.equal((await s.reserveMonthlyPix(input)).replayed,true);
+  const {Pool}=await import('pg');const pool=new Pool({host:'127.0.0.1',port:55432,database:'apois_pay_hml',user:'apois_pay_app',password:config.password});const c=await pool.connect();try{await c.query('SET ROLE apois_pay_runtime');for(const privilege of ['UPDATE','DELETE','TRUNCATE'])assert.equal((await c.query("SELECT has_table_privilege(current_user,'apois_pay_hml.monthly_pix_reservations',$1) AS allowed",[privilege])).rows[0].allowed,false);}finally{c.release();await pool.end();}
+ }finally{if(s)await s.close();}
+});
