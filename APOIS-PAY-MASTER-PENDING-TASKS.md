@@ -458,3 +458,14 @@ Commit do instalador fixado: `49c5a2468499f918caf7383c0511e6e54319e586`; código
 O proprietário executou os checks e reportou Node v24.24.0, unit carregada/habilitada, ExecMainCode=2, ExecMainStatus=15 (SIGTERM), NRestarts=0, estado inactive/dead, duração do processo 36ms. Journald registra start seguido imediatamente de stop, sem stack trace ou erro de aplicação; permissões do código (root:apois-pay, leitura/gravação adequadas ao grupo), EnvironmentFile root-only (lido pelo systemd manager) e StateDirectory apois-pay estão conforme o desenho.
 Causa provável: corrida de prontidão no instalador. Unit usa Type=simple, então systemctl is-active pode retornar active antes de Node concluir imports/SQLite e abrir o socket. O instalador consultava ss imediatamente, interpretava ausência momentânea do listener como bind inseguro e executava systemctl stop; a duração de 36ms e SIGTERM são compatíveis. O health-check posterior (janela de 20s) não é o ramo provável. Código do servidor confirma bind explícito em 127.0.0.1 e GET /health retorna {"mode":"simulation_only"}.
 Correção preparada no instalador: aguardar até 20s pelo listener exato 127.0.0.1:3215, monitorando se o serviço permanece ativo; listener inesperado continua fail-closed. Incluído teste automatizado para impedir regressão. Não executar reinstalação nem sobrescrever arquivos existentes na VPS. Recuperação da instalação atual será apenas systemctl start no serviço já instalado, seguida de polling do health check. Cartografia/Nginx/DNS/TLS/firewall permanecem intocados.
+
+
+### 72-E. Serviço recuperado e CI da correção aprovada — 09/12/2026
+O proprietário executou \`sudo systemctl start apois-pay-hml.service\` na instalação já existente e confirmou:
+- \`HEALTH={"mode":"simulation_only"}\`;
+- \`SERVICE=active\`;
+- listener \`127.0.0.1:3215\`;
+- Node v24.24.0.
+A API está ativa exclusivamente em loopback; nenhuma alteração em Nginx, DNS, TLS, firewall ou cartografia. A falha anterior foi compatível com corrida de prontidão no instalador; não houve necessidade de reinstalar ou trocar credenciais.
+A correção do instalador (commit c2d39146953f1827b28522518c60250fdaec0fe0) passou CI completa em push (run 48403244281) e PR (run 48403252430), ambos 4/4: Node22, Node24, PostgreSQL HML e browser HML. Aguardar usar esse instalador corrigido em futuras instalações; a instância atual foi recuperada diretamente.
+Painel administrativo disponível em \`/admin\`, mas apenas pela API local. Próximo passo seguro: proprietário abre túnel SSH local \`127.0.0.1:13215\` para VPS \`127.0.0.1:3215\`, abre \`/admin\` no navegador local e autentica com \`ADMIN_API_TOKEN\` + código TOTP do Google Authenticator. Instruções completas acrescentadas a \`docs/HML-VPS-DEPLOYMENT.md\`. Não expor a porta 3215 publicamente.

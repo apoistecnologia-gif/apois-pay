@@ -51,3 +51,23 @@ Se a instalação falhar, não repita às cegas: recolha apenas o status do serv
 3. Fazer backup/restore controlado da base HML.
 4. Só depois desenhar o vhost dedicado e hostname PAY, com DNS no HostGator e certificado separado; isso exige uma autorização e revisão específicas.
 5. Só depois configurar segredo e URL de Webhook no painel Mercado Pago em TEST, habilitar a rota HML e simular notificação. Produção permanece bloqueada.
+
+
+## Acesso ao painel administrativo pela estação do proprietário (sem publicar a API)
+
+A API permanece exclusivamente em \`127.0.0.1:3215\`; não abrir porta pública nem alterar Nginx. No PowerShell/terminal do computador do proprietário, fora da sessão SSH já aberta, iniciar o túnel:
+
+~~~powershell
+ssh -N -L 127.0.0.1:13215:127.0.0.1:3215 apois-admin@151.242.142.72
+~~~
+
+Manter essa janela aberta. No navegador do mesmo computador, abrir \`http://127.0.0.1:13215/admin\`. O navegador comunica com a VPS pelo túnel SSH, sem hostname público nem exposição do listener.
+
+Na central, preencher:
+- Token administrativo: valor \`ADMIN_API_TOKEN\` guardado pelo proprietário.
+- TOTP: código atual de seis dígitos do Google Authenticator associado a APOIS PAY HML.
+- Clicar em **Conectar / atualizar**.
+
+O frontend envia o token e TOTP a \`POST /v1/admin/session\`, recebe uma sessão temporária e usa essa sessão para consultar \`/v1/admin/whoami\` e os recursos autorizados. O campo token e o código TOTP são limpos da tela após a tentativa. Nunca inserir token/TOTP em URL, query string, arquivo público, issue ou conversa. Encerrar o túnel com Ctrl+C quando terminar. A sessão administrativa pode ser encerrada pelo botão **Sair**.
+
+Se a porta local 13215 já estiver ocupada, escolher outra porta local livre, mantendo o destino remoto 127.0.0.1:3215, e abrir a URL correspondente.
