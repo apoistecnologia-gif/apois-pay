@@ -14,7 +14,7 @@ Calcular divisões de pagamentos em centavos, gerenciar recebedores, conciliar t
 - Sem custódia própria de recursos de terceiros; liquidação executada por instituição parceira.
 - Sem armazenamento de dados sensíveis de cartão ou credenciais no repositório.
 - Idempotência, trilha de auditoria, isolamento de ambientes e conciliação obrigatórios.
-- Repositório privado; nenhuma implantação em produção sem homologação técnica, comercial e regulatória.
+- Repositório público durante a fase de homologação para executar GitHub Actions, conforme decisão do proprietário; nenhum segredo, token ou credencial pode ser versionado. Nenhuma implantação em produção sem homologação técnica, comercial e regulatória.
 
 ## Roteiro
 
