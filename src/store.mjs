@@ -1,3 +1,4 @@
+import {prepareWebhookSignal,webhookInboxResult} from './mercadopago-webhook-inbox.mjs';
 import {monthlyReservationInput,monthlyReservationView,assertReservationMatch,monthlyFixtureBindingInput,assertFixtureReservation,monthlyFixtureBindingView,assertFixtureBindingMatch} from './monthly-pix-reservation.mjs';
 import {DatabaseSync} from 'node:sqlite';
 import {randomUUID,createHash} from 'node:crypto';
@@ -83,6 +84,21 @@ CREATE TRIGGER IF NOT EXISTS monthly_fixture_binding_no_update BEFORE UPDATE ON 
 CREATE TRIGGER IF NOT EXISTS monthly_fixture_binding_no_delete BEFORE DELETE ON monthly_pix_fixture_bindings BEGIN SELECT RAISE(ABORT,'monthly fixture binding immutable'); END;
 CREATE TRIGGER IF NOT EXISTS monthly_reservation_no_replace BEFORE INSERT ON monthly_pix_reservations WHEN EXISTS(SELECT 1 FROM monthly_pix_reservations m WHERE m.reference=NEW.reference OR m.obligation_key=NEW.obligation_key OR m.snapshot_hash=NEW.snapshot_hash OR m.external_reference=NEW.external_reference) BEGIN SELECT RAISE(ABORT,'monthly reservation immutable'); END;
 `);
+  db.exec(`CREATE TABLE IF NOT EXISTS mp_hml_webhook_resources(
+ resource_key TEXT PRIMARY KEY NOT NULL CHECK(length(resource_key)=64 AND resource_key NOT GLOB '*[^0-9a-f]*'),
+ order_id TEXT NOT NULL CHECK(length(order_id) BETWEEN 4 AND 80 AND upper(substr(order_id,1,3))='ORD' AND order_id NOT GLOB '*[^A-Za-z0-9]*'),
+ created_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS mp_hml_webhook_deliveries(
+ delivery_key TEXT PRIMARY KEY NOT NULL CHECK(length(delivery_key)=64 AND delivery_key NOT GLOB '*[^0-9a-f]*'),
+ resource_key TEXT NOT NULL REFERENCES mp_hml_webhook_resources(resource_key),
+ created_at TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS mp_hml_webhook_deliveries_resource ON mp_hml_webhook_deliveries(resource_key);
+CREATE TRIGGER IF NOT EXISTS mp_hml_resource_no_update BEFORE UPDATE ON mp_hml_webhook_resources BEGIN SELECT RAISE(ABORT,'webhook resource immutable'); END;
+CREATE TRIGGER IF NOT EXISTS mp_hml_resource_no_delete BEFORE DELETE ON mp_hml_webhook_resources BEGIN SELECT RAISE(ABORT,'webhook resource immutable'); END;
+CREATE TRIGGER IF NOT EXISTS mp_hml_resource_no_replace BEFORE INSERT ON mp_hml_webhook_resources WHEN EXISTS(SELECT 1 FROM mp_hml_webhook_resources WHERE resource_key=NEW.resource_key) BEGIN SELECT RAISE(ABORT,'webhook resource immutable'); END;
+CREATE TRIGGER IF NOT EXISTS mp_hml_delivery_no_update BEFORE UPDATE ON mp_hml_webhook_deliveries BEGIN SELECT RAISE(ABORT,'webhook delivery immutable'); END;
+CREATE TRIGGER IF NOT EXISTS mp_hml_delivery_no_delete BEFORE DELETE ON mp_hml_webhook_deliveries BEGIN SELECT RAISE(ABORT,'webhook delivery immutable'); END;
+CREATE TRIGGER IF NOT EXISTS mp_hml_delivery_no_replace BEFORE INSERT ON mp_hml_webhook_deliveries WHEN EXISTS(SELECT 1 FROM mp_hml_webhook_deliveries WHERE delivery_key=NEW.delivery_key) BEGIN SELECT RAISE(ABORT,'webhook delivery immutable'); END;`);
   const now=()=>new Date().toISOString();
   const tx=fn=>{db.exec('BEGIN IMMEDIATE');try{const value=fn();db.exec('COMMIT');return value;}catch(e){db.exec('ROLLBACK');throw e;}};
   const audit=(action,target)=>db.prepare('INSERT INTO audit(action,target,created_at,actor) VALUES(?,?,?,?)').run(action,target,now(),currentActor());
@@ -116,6 +132,15 @@ CREATE TRIGGER IF NOT EXISTS monthly_reservation_no_replace BEFORE INSERT ON mon
     },
     listC6Attempts(after=0){cursorInput(after);return db.prepare('SELECT * FROM c6_mock_attempts WHERE seq>? ORDER BY seq LIMIT 100').all(after).map(attemptView);},
     c6AttemptSummary(){return Object.fromEntries(db.prepare('SELECT status,count(*) AS n FROM c6_mock_attempts GROUP BY status').all().map(r=>[r.status,r.n]));},
+    quarantineMercadoPagoWebhook(config,request){const p=prepareWebhookSignal(config,request);if(!p.accepted)return webhookInboxResult(p.assessment);return tx(()=>{
+      const old=db.prepare('SELECT resource_key FROM mp_hml_webhook_deliveries WHERE delivery_key=?').get(p.deliveryKey);
+      if(old){if(old.resource_key!==p.resourceKey)throw new Conflict('Entrega HML conflitante');return webhookInboxResult('duplicate_delivery',{notificationStored:true,lookupPending:true,replayed:true});}
+      const existing=db.prepare('SELECT order_id FROM mp_hml_webhook_resources WHERE resource_key=?').get(p.resourceKey);
+      if(existing&&existing.order_id!==p.orderId)throw new Conflict('Ordem HML conflitante');
+      if(!existing)db.prepare('INSERT INTO mp_hml_webhook_resources VALUES(?,?,?)').run(p.resourceKey,p.orderId,now());
+      db.prepare('INSERT INTO mp_hml_webhook_deliveries VALUES(?,?,?)').run(p.deliveryKey,p.resourceKey,now());audit('monthly.mp_webhook_quarantined',p.deliveryKey);
+      return webhookInboxResult('quarantined',{notificationStored:true,lookupPending:true,replayed:false,coalesced:!!existing});
+    });},
     reserveMonthlyPix(input){const p=monthlyReservationInput(input);return tx(()=>{
       const old=db.prepare('SELECT * FROM c6_subscriptions WHERE reference=? OR (partner_id=? AND period=?)').all(p.reference,p.partnerId,p.period);
       if(old.length){const r=old.length===1&&reserved(old[0].reference);if(!r)throw new Conflict('Competência já cadastrada');return {...assertReservationMatch(r,p,Conflict),replayed:true};}

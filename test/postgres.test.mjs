@@ -270,3 +270,22 @@ test('PG fixture binding: concurrent retry, unique order/payment, ACL and persis
   }finally{client.release();await pool.end();}
  }finally{if(s)await s.close();}
 });
+
+test('PG webhook quarantine: concurrent deliveries, coalescing, reopen and append-only ACL',{skip:!enabled},async()=>{
+ const {createHmac}=await import('node:crypto');const {Pool}=await import('pg');
+ const config={password:process.env.APOIS_PAY_HML_APP_PASSWORD};let s=await openPostgresStore(config);
+ const scope={environment:'hml',confirmTestWebhook:true,secret:'fixture-pg-inbox-secret-not-real',applicationId:'20001',sellerId:'20002'};
+ const orderId='ORDPGINBOXTEST1';
+ function event(rid){const ts=String(Date.now()),sig=createHmac('sha256',scope.secret).update('id:'+orderId+';request-id:'+rid+';ts:'+ts+';').digest('hex');return {method:'POST',url:'/webhooks/mercadopago/orders/test?data.id='+orderId+'&type=order',rawHeaders:['x-signature','ts='+ts+',v1='+sig,'x-request-id',rid],body:JSON.stringify({type:'order',api_version:'v1',action:'order.processed',live_mode:false,application_id:scope.applicationId,user_id:scope.sellerId,data:{id:orderId}})};}
+ try{
+  const a=event('pg-inbox-one'),b=event('pg-inbox-two');const rs=await Promise.all(Array.from({length:8},()=>s.quarantineMercadoPagoWebhook(scope,a)));
+  assert.equal(rs.filter(r=>r.replayed===false).length,1);assert.ok(rs.every(r=>r.notificationStored&&!r.settled&&!r.accessGranted&&!r.workerEnabled));
+  const cs=await Promise.all([s.quarantineMercadoPagoWebhook(scope,b),s.quarantineMercadoPagoWebhook(scope,event('pg-inbox-three'))]);assert.ok(cs.every(r=>r.coalesced));
+  await s.close();s=null;s=await openPostgresStore(config);assert.equal((await s.quarantineMercadoPagoWebhook(scope,a)).replayed,true);
+  const pool=new Pool({host:'127.0.0.1',port:55432,database:'apois_pay_hml',user:'apois_pay_app',password:config.password});const client=await pool.connect();
+  try{await client.query('SET ROLE apois_pay_runtime');
+   const counts=await client.query('SELECT count(DISTINCT r.resource_key)::int AS resources,count(d.delivery_key)::int AS deliveries FROM apois_pay_hml.mp_hml_webhook_resources r JOIN apois_pay_hml.mp_hml_webhook_deliveries d USING(resource_key) WHERE r.order_id=$1',[orderId]);assert.deepEqual(counts.rows[0],{resources:1,deliveries:3});
+   for(const table of ['mp_hml_webhook_resources','mp_hml_webhook_deliveries'])for(const privilege of ['UPDATE','DELETE','TRUNCATE'])assert.equal((await client.query('SELECT has_table_privilege(current_user,$1,$2) AS allowed',['apois_pay_hml.'+table,privilege])).rows[0].allowed,false);
+  }finally{client.release();await pool.end();}
+ }finally{if(s)await s.close();}
+});

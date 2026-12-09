@@ -1,3 +1,4 @@
+import {prepareWebhookSignal,webhookInboxResult} from './mercadopago-webhook-inbox.mjs';
 import {monthlyReservationInput,monthlyReservationView,assertReservationMatch,monthlyFixtureBindingInput,assertFixtureReservation,monthlyFixtureBindingView,assertFixtureBindingMatch} from './monthly-pix-reservation.mjs';
 // PostgreSQL exclusivamente local e descartável. Nenhuma conexão de produção.
 import {randomUUID,createHash} from 'node:crypto';
@@ -73,7 +74,7 @@ export async function openPostgresStore({password,port=55432,requireFinancialPro
     const last=await row(c,'SELECT * FROM review_actions WHERE operation_id=$1 ORDER BY seq DESC LIMIT 1',[r.id]);
     return reviewView(await serialize(c,r),stateOut(r),Number(counts.bad)>0,Number(counts.matched)>0,reviewOut(last));
   }
-  try{await tx(async c=>{await c.query('SELECT id FROM operations LIMIT 0');await c.query('SELECT adjustment_id FROM simulated_adjustments LIMIT 0');await c.query('SELECT id FROM tariff_profiles LIMIT 0');await c.query('SELECT recipient_id FROM recipient_finance_profiles LIMIT 0');await c.query('SELECT seq FROM review_actions LIMIT 0');await c.query('SELECT operator_id FROM operator_totp_steps LIMIT 0');await c.query('SELECT actor FROM audit LIMIT 0');await c.query('SELECT seq FROM c6_mock_attempts LIMIT 0');await c.query('SELECT reference FROM c6_subscriptions LIMIT 0');await c.query('SELECT seq FROM c6_subscription_events LIMIT 0');await c.query('SELECT reference FROM c6_subscription_renewals LIMIT 0');await c.query('SELECT reference FROM monthly_pix_reservations LIMIT 0');await c.query('SELECT reference FROM monthly_pix_fixture_bindings LIMIT 0');});}catch(e){await pool.end();throw e;}
+  try{await tx(async c=>{await c.query('SELECT id FROM operations LIMIT 0');await c.query('SELECT adjustment_id FROM simulated_adjustments LIMIT 0');await c.query('SELECT id FROM tariff_profiles LIMIT 0');await c.query('SELECT recipient_id FROM recipient_finance_profiles LIMIT 0');await c.query('SELECT seq FROM review_actions LIMIT 0');await c.query('SELECT operator_id FROM operator_totp_steps LIMIT 0');await c.query('SELECT actor FROM audit LIMIT 0');await c.query('SELECT seq FROM c6_mock_attempts LIMIT 0');await c.query('SELECT reference FROM c6_subscriptions LIMIT 0');await c.query('SELECT seq FROM c6_subscription_events LIMIT 0');await c.query('SELECT reference FROM c6_subscription_renewals LIMIT 0');await c.query('SELECT reference FROM monthly_pix_reservations LIMIT 0');await c.query('SELECT reference FROM monthly_pix_fixture_bindings LIMIT 0');await c.query('SELECT resource_key FROM mp_hml_webhook_resources LIMIT 0');await c.query('SELECT delivery_key FROM mp_hml_webhook_deliveries LIMIT 0');});}catch(e){await pool.end();throw e;}
   const reserved=(c,id)=>row(c,'SELECT s.*,m.provider,m.obligation_key,m.snapshot_hash,m.external_reference FROM c6_subscriptions s JOIN monthly_pix_reservations m USING(reference) WHERE s.reference=$1',[id]);
   const sub=async(c,id,locked=false)=>{if(await reserved(c,id))throw new Conflict('Reserva multibanco fora do diário C6');const r=await row(c,'SELECT * FROM c6_subscriptions WHERE reference=$1'+(locked?' FOR UPDATE':''),[id]);if(!r)throw new Missing('Mensalidade fictícia não encontrada');return r;};
   const events=async(c,id)=>(await c.query('SELECT * FROM c6_subscription_events WHERE reference=$1 ORDER BY seq',[id])).rows;
@@ -103,6 +104,16 @@ export async function openPostgresStore({password,port=55432,requireFinancialPro
     },
     listC6Attempts(after=0){cursorInput(after);return tx(async c=>(await c.query('SELECT * FROM c6_mock_attempts WHERE seq>$1 ORDER BY seq LIMIT 100',[after])).rows.map(attemptView),{snapshot:true});},
     c6AttemptSummary(){return tx(async c=>Object.fromEntries((await c.query('SELECT status,count(*) AS n FROM c6_mock_attempts GROUP BY status')).rows.map(r=>[r.status,Number(r.n)])),{snapshot:true});},
+    quarantineMercadoPagoWebhook(config,request){const p=prepareWebhookSignal(config,request);if(!p.accepted)return Promise.resolve(webhookInboxResult(p.assessment));return tx(async c=>{
+      await lock(c,'mp-webhook-resource:'+p.resourceKey);
+      const old=await row(c,'SELECT resource_key FROM mp_hml_webhook_deliveries WHERE delivery_key=$1',[p.deliveryKey]);
+      if(old){if(old.resource_key!==p.resourceKey)throw new Conflict('Entrega HML conflitante');return webhookInboxResult('duplicate_delivery',{notificationStored:true,lookupPending:true,replayed:true});}
+      const existing=await row(c,'SELECT order_id FROM mp_hml_webhook_resources WHERE resource_key=$1',[p.resourceKey]);
+      if(existing&&existing.order_id!==p.orderId)throw new Conflict('Ordem HML conflitante');
+      if(!existing)await c.query('INSERT INTO mp_hml_webhook_resources(resource_key,order_id) VALUES($1,$2)',[p.resourceKey,p.orderId]);
+      await c.query('INSERT INTO mp_hml_webhook_deliveries(delivery_key,resource_key) VALUES($1,$2)',[p.deliveryKey,p.resourceKey]);await audit(c,'monthly.mp_webhook_quarantined',p.deliveryKey);
+      return webhookInboxResult('quarantined',{notificationStored:true,lookupPending:true,replayed:false,coalesced:!!existing});
+    });},
     reserveMonthlyPix(input){const p=monthlyReservationInput(input);return tx(async c=>{
       await lock(c,'c6-sub:'+p.reference);await lock(c,'c6-period:'+p.partnerId+':'+p.period);
       const old=(await c.query('SELECT * FROM c6_subscriptions WHERE reference=$1 OR (partner_id=$2 AND period=$3)',[p.reference,p.partnerId,p.period])).rows;
