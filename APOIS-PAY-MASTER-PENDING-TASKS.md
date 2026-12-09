@@ -430,3 +430,16 @@ Nova inspeção read-only na `apois-cartografia-hml`: `command -v node` não enc
 
 ### 71-G. Verificação CI da documentação/código — 09/12/2026
 Para o commit `23f84419f7d1d97f9dcfb8e6c645eef9c8170a5e`, os workflows GitHub Actions de push e pull request concluíram com sucesso: `test (22)`, `test (24)`, `postgres-hml` e `browser-hml` em ambos os runs. PR #1 permanece draft e aponta para esse HEAD; `main` permanece inalterada em `d71beeca7263568b597a1d4262c9b6c17207e401`. Repositório permanece público conforme decisão expressa do proprietário para permitir Actions; nenhum merge foi realizado.
+
+ 
+## 72. Preparação autorizada da VPS para APOIS PAY HML — 09/12/2026
+O proprietário autorizou expressamente instalar Node.js 24 LTS e preparar serviço independente APOIS PAY na VPS existente apois-cartografia-hml, inicialmente sem exposição pública, sem modificar cartografia e sem ativar cobranças reais.
+- Diagnóstico anterior confirmado pelo proprietário: Ubuntu 24.04 x86_64, Nginx cartografia ativo; Node ausente; porta 3215 livre; nenhum processo Node nem unit PAY preexistente.
+- Arquitetura aprovada para a primeira inicialização: Node 24 LTS oficial com SHA-256, serviço systemd apois-pay-hml, usuário Linux apois-pay sem login, listener 127.0.0.1:3215, SQLite persistente /var/lib/apois-pay/apois-pay.sqlite, configuração HML strict e APOIS_PAY_REQUIRE_FINANCIAL_PROFILE=true.
+- Credenciais administrativas são geradas localmente no host (token aleatório e TOTP exclusivo) e gravadas apenas em /etc/apois-pay/apois-pay.env (0600) e bootstrap temporário /root/apois-pay-admin-bootstrap.txt (0600); nunca versionar nem compartilhar. Após cadastro no autenticador e guarda segura, apagar somente o bootstrap temporário.
+- Webhook Mercado Pago TEST explicitamente desabilitado (ENABLED=false, CONFIRM=false, segredo/IDs vazios); simulator worker false. Nenhuma chamada PSP, cobrança, Pix, transferência ou produção.
+- O instalador deve validar sistema/arquitetura, ausência de serviço/diretórios/porta preexistentes, checksum Node, commit fixado, sintaxe, permissões e health local; deve abortar em conflito e nunca alterar Nginx, DNS, TLS, firewall, containers ou serviços cartográficos.
+- Artefatos a serem criados: scripts/install-hml-vps.sh, deploy/systemd/apois-pay-hml.service, docs/HML-VPS-DEPLOYMENT.md, test/hml-vps-deployment.test.mjs.
+- Limite operacional: ChatGPT não possui sessão SSH direta nesta VPS; portanto prepara e valida artefatos via GitHub Actions, e o proprietário executará o instalador fixado por commit na própria VPS. Não declarar instalação concluída até receber prova de node --version, systemctl is-active, listener exclusivamente loopback e /health simulation_only.
+- CI anterior do HEAD e749bd7... ainda deve ser consultada; após os artefatos, exigir CI 4/4 antes de fornecer comando.
+- Repositório permanece público por decisão do proprietário para Actions; branch dev/pay-core-v0.2; PR #1 draft; main d71beeca7263568b597a1d4262c9b6c17207e401 intocada.
