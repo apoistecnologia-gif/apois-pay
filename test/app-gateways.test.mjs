@@ -28,7 +28,17 @@ async function exercise(store){
   for(const [id,role] of [['hml-gw-driver','driver'],['hml-gw-merchant','merchant'],['hml-gw-courier','courier']]){
    await store.register({id,role});await store.registerRecipientFinance({recipientId:id,version:1,status:'pending',reason:'initial_review'});
   }
+  // Monthly receipts are administrative synthetic data, not an entitlement or fare.
+  const monthly={reference:'hml-gw-month-driver',partnerId:'hml-gw-driver',period:'2026-12',dueDate:'2026-12-15',amountCents:9990};
   const before=await store.monitoring();
+  await store.registerC6Subscription(monthly);
+  await store.recordC6Consent({eventId:'hml-gw-month-consent',reference:monthly.reference,consent:'granted'});
+  await store.recordC6Receipt({eventId:'hml-gw-month-receipt',reference:monthly.reference,e2eId:'hml-gw-month-e2e',amountCents:9990});
+  const matched=await store.getC6Subscription(monthly.reference);
+  assert.equal(matched.reconciliation,'matched_simulated');assert.equal(matched.settled,false);assert.equal(matched.accessPreview.enforcementEnabled,false);
+  assert.equal((await store.getRecipientFinance(monthly.partnerId)).profile.status,'pending');
+  assert.equal((await store.monitoring()).byKind.subscription.count,before.byKind.subscription.count);
+  assert.equal((await store.monitoring()).queue.pending,before.queue.pending);
   server=makeServer({store,tokens,operators,strict:true});server.listen(0,'127.0.0.1');await once(server,'listening');
   const payPort=server.address().port,mode='simulation_only';
   ride=await rideGateway({mode,payToken:tokens.rides,payPort,loadRide:db.loadRide,jwt:{publicKey:pem,issuer,audience:rideAud}});
@@ -36,6 +46,13 @@ async function exercise(store){
   const request=(g,id,token,method='GET',extra={})=>fetch('http://127.0.0.1:'+g.port+'/hml/pay/'+id,{method,headers:{Authorization:'Bearer '+token,...extra.headers},...(extra.body?{body:extra.body}:{})});
   const rr='hml-gw-ride',dr='hml-gw-order';
   assert.equal((await request(ride,rr,tokens.rides)).status,401);
+  for(const token of [tokens.rides,tokens.deliveries]){
+   for(const route of ['/v1/monthly-plans','/v1/providers/c6bank/subscriptions','/v1/providers/c6bank/subscriptions/'+monthly.reference+'/history','/v1/monthly-notice-preview?leadDays=7']){
+    const res=await fetch('http://127.0.0.1:'+payPort+route,{headers:{Authorization:'Bearer '+token}});assert.equal(res.status,403);
+   }
+   const res=await fetch('http://127.0.0.1:'+payPort+'/v1/providers/c6bank/subscriptions/receipt',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({eventId:'hml-gw-forbidden',reference:monthly.reference,e2eId:'hml-gw-forbidden',amountCents:9990})});assert.equal(res.status,403);
+  }
+  assert.equal((await store.getC6Subscription(monthly.reference)).events,2);
   const invalid=[
    jwt('hml-gw-passenger',rideAud,{exp:now-1,iat:now-60}),
    jwt('hml-gw-passenger',rideAud,{iat:now+30,exp:now+60}),
@@ -82,7 +99,11 @@ async function exercise(store){
   const cross=await fetch('http://127.0.0.1:'+payPort+'/v1/receivables/'+br.operation.id,{headers:{Authorization:'Bearer '+tokens.rides}});assert.equal(cross.status,404);
   await store.registerRecipientFinance({recipientId:'hml-gw-courier',version:3,status:'suspended',reason:'risk_review'});
   assert.equal((await (await request(delivery,dr,users.customer,'POST')).json()).replayed,true);
-  const after=await store.monitoring();
+  await store.recordC6Consent({eventId:'hml-gw-month-revocation',reference:monthly.reference,consent:'revoked'});
+  assert.equal((await store.getC6Subscription(monthly.reference)).reconciliation,'matched_simulated');
+  assert.equal((await store.getRecipientFinance(monthly.partnerId)).profile.status,'approved');
+  const preserved=await (await request(ride,rr,users.passenger)).json();assert.equal(preserved.operationId,ar.operation.id);assert.equal(preserved.custody,false);
+  const after=await store.monitoring();assert.equal(after.byKind.subscription.count,before.byKind.subscription.count);
   assert.equal(after.byKind.ride.count-before.byKind.ride.count,1);assert.equal(after.byKind.delivery.count-before.byKind.delivery.count,1);
   assert.equal(after.queue.pending-before.queue.pending,2);
   assert.equal((await db.loadRide(rr)).fare_amount_cents,1575);assert.equal((await db.loadOrder(dr)).order.total,'37.25');
