@@ -1,0 +1,24 @@
+# Mercado Pago Orders Webhook — HML
+
+## Official test flow
+
+Official reference reviewed 2026-12-09:
+https://www.mercadopago.com.br/developers/pt/docs/checkout-api-orders/notifications
+
+1. In Integrations, select the APOIS PAY application.
+2. Open Webhooks configuration and explicitly select TEST, not PRODUCTION.
+3. Configure the dedicated HTTPS test URL and select the Order (Mercado Pago) event.
+4. Save the configuration and store its generated secret only in the private runtime environment.
+5. Use Simular notificação: select the test URL, event and Data ID; send the simulation.
+6. Inspect delivery status under Home → Webhooks with the Test/Production switch set to Test.
+7. Keep production notifications unconfigured until a separate approval.
+
+The official Orders sample uses query parameters data.id and type=order, headers x-request-id and x-signature, and a JSON body containing type, api_version, application_id, user_id, live_mode, action and data. The documented HMAC manifest is id:<data.id>;request-id:<x-request-id>;ts:<ts>;.
+
+## APOIS implementation boundary
+
+src/mercadopago-webhook-ingress.mjs is a bounded Node HTTP request handler for the dedicated test path. It requires an explicit config.enabled=true, HML environment, and test confirmation. It enforces JSON content type, unambiguous framing, content-length/body limits, socket-peer rate limiting, exact route/method, HMAC verification through the quarantine store, and returns HTTP 200 only after durable storage. It does not trust X-Forwarded-For, does not log request bodies or secrets, and returns generic errors.
+
+The handler is deliberately not connected to src/server.mjs, no listener or reverse-proxy route is created, and no Mercado Pago URL or secret is configured by this change. The current API remains loopback-only. This module is an isolated, tested ingress component awaiting independent confirmation of the existing fixture's Test-panel presence, a privately supplied Test webhook secret, and an explicit deployment/route review. Never configure the Production switch.
+
+A successful 200 from this handler means only that an authenticated notification signal was stored in the HML quarantine. It does not prove payment settlement, satisfy the R$99.90 monthly obligation, or grant/revoke driver access.
