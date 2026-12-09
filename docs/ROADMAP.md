@@ -77,7 +77,7 @@ Não alterar apps ativos nesta rodada. Implementação e homologação física p
 ## Pix direto da corrida — contrato HML (09/12/2026)
 - Implementados laboratório SQLite e adaptador PostgreSQL descartável (migration 022) para a sequência aceite do motorista → confirmação de disponibilidade do passageiro → apresentação de um único Pix direto ao motorista → declaração do passageiro → declaração de recebimento do motorista → PIN validado pelo servidor para iniciar.
 - Snapshots imutáveis de tarifa/destinatário, TXID idempotente, eventos append-only, row lock PostgreSQL, concorrência, revisão e backup/restore. CI push 48424583468 e PR 48424592229 aprovadas (4/4 jobs cada; Node 22/24, PostgreSQL HML e browser HML).
-- BR Code sintético .invalid, estático, não pagável; QR visual ainda não implementado. Cancelamento após emissão preserva o risco de QR copiado e exige revisão; não reatribui o mesmo pedido nem reemite. Compensação segue trilho separado e HML.
+- BR Code sintético .invalid, estático, não pagável; o gerador foi alinhado ao exemplo estático do Manual BCB 2.10.0 (sem campo 01) e o CRC16 confere com o vetor oficial 1D3D. QR visual ainda não implementado. Nome real deve vir do DICT; papel da APOIS como software de automação precisa de confirmação formal. Cancelamento após emissão preserva o risco de QR copiado e exige revisão; não reatribui o mesmo pedido nem reemite. Compensação segue trilho separado e HML.
 - Próximos: vetores oficiais de BR Code e renderização QR, validação autorizada de titularidade real, ambiente segregado/RLS/ACL, integração Motorista e homologação física; Cliente somente depois.
 
 
@@ -85,3 +85,9 @@ Não alterar apps ativos nesta rodada. Implementação e homologação física p
 - Migration 022 e adaptador PostgreSQL descartável implementados e aprovados: criação idempotente, aceite, disponibilidade, um Pix, declarações, PIN, cancelamento/revisão/devolução.
 - Row lock por corrida, unicidade de ride/request/TXID/evento, snapshots de tarifa/destinatário imutáveis, eventos append-only e vínculo transacional evento/versão. CI PostgreSQL, concorrência, ACL e backup/restore aprovados. Nenhuma rede bancária, chave real ou integração de app.
 - Gate de persistência HML concluído; permanecem vetores oficiais/QR visual, titularidade real e integração Motorista com homologação física.
+
+
+## BR Code — revisão do Manual BCB 2.10.0 (09/12/2026)
+- Gerador estático HML alinhado ao exemplo oficial do manual, removendo o campo 01 que não aparece no exemplo estático; o teste CRC16 reproduz o vetor oficial `...63041D3D`.
+- Chave `.invalid` permanece fixture não pagável. Nome do recebedor em produção deve vir do DICT. A regra de atores habilitados e a possibilidade de a APOIS atuar como software de automação do motorista exigem confirmação formal antes da produção.
+- 2.11.0-rc1 é versão de prévia; base normativa desta rodada é a 2.10.0.

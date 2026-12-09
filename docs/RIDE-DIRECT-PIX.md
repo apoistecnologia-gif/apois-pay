@@ -18,7 +18,9 @@ O módulo lab/ride-direct-pix.mjs cria uma máquina de estados SQLite isolada pa
 - proteção contra segunda emissão, troca de motorista/destinatário depois da emissão e alterações de valor/chave;
 - comissão zero, sem custódia e sem chamadas Mercado Pago/C6 ou outro PSP.
 
-O BR Code é exclusivamente HML e usa chave .invalid, não pagável. O código inclui ponto de iniciação 11 (Pix estático), valor, recebedor sintético, TXID e CRC16. Esta implementação produz o Pix Copia e Cola; não renderiza ainda a imagem QR e não integra a tela dos aplicativos.
+O BR Code é exclusivamente HML e usa chave .invalid, não pagável. A estrutura estática segue o exemplo do Manual BCB 2.10.0: indicador 00, chave no template 26, categoria, moeda, valor, país, nome/cidade, TXID no 62-05 e CRC16; não acrescenta o campo 01, ausente no exemplo estático oficial. Foi incluído teste do CRC16 contra o vetor oficial do manual (1D3D). Esta implementação produz o Pix Copia e Cola; não renderiza ainda a imagem QR e não integra a tela dos aplicativos.
+
+No uso real, o nome apresentado ao pagador deve ser o nome retornado pelo DICT para a chave, não um nome livre do perfil. O Manual 2.10.0 lista o PSP do recebedor e a STN como atores habilitados a apresentar QR Pix; a seção de QR estático também admite geração pela automação do usuário recebedor ou outro elemento de software. A aplicabilidade dessa permissão à APOIS, atuando como software do motorista, precisa ser confirmada formalmente antes da produção.
 
 ## Limites e riscos que permanecem
 Pix estático não tem expiração ou revogação controlada pela APOIS. Ocultar o QR no app após cancelamento não impede que uma cópia salva seja paga depois. Por isso, cancelamento após emissão entra em REVIEW_REQUIRED, não permite reatribuir o mesmo pedido nem gerar outro Pix. Pagamento tardio é registrado para revisão. Uma nova solicitação é outra corrida e não apaga o risco/protocolo da anterior.
@@ -35,9 +37,9 @@ A devolução é registrada como declaração do motorista e reconhecimento do p
 - O laboratório de duas parcelas lab/direct-pix-protection.mjs permanece suspenso e não é reutilizado.
 
 ## Próximos gates
-1. Validar o contrato com vetores independentes/oficiais do BR Code e a renderização QR no aplicativo.
+1. [PARCIAL] CRC16 validado contra o vetor oficial de QR estático do Manual BCB 2.10.0; ainda validar o parser/campos completos com vetores adicionais e a renderização QR no aplicativo.
 2. [CONCLUÍDO EM HML] Implementada persistência PostgreSQL (migration 022), row locks, idempotência concorrente, ACL, eventos append-only e backup/restore; CI 48424583468 e 48424592229 aprovadas.
-3. Integrar ao backend/app Motorista somente após titularidade da chave validada por mecanismo autorizado e ambiente HML segregado/RLS/ACL.
+3. Confirmar formalmente a conformidade do papel da APOIS como software de automação do recebedor; usar nome retornado pelo DICT; integrar ao backend/app Motorista somente após titularidade da chave validada por mecanismo autorizado e ambiente HML segregado/RLS/ACL.
 4. Homologar fisicamente no Motorista; somente depois integrar Cliente.
 5. Finalizar telemetria e o trilho separado de compensação por cancelamento, mantendo os parâmetros HML fora de produção até revisão jurídica e decisão comercial.
 6. Definir suporte, tratamento de pagamentos tardios/duplicados, exceções, revisão e devolução operacional antes de produção.
@@ -47,3 +49,7 @@ Nenhuma etapa deste laboratório representa homologação bancária, confirmaç�
 
 ## Persistência PostgreSQL HML — concluída em laboratório
 O adaptador PG e a migration 022 espelham o contrato SQLite em banco PostgreSQL descartável, com lock por corrida, idempotência, eventos append-only e guardas de snapshot. CI push 48424583468 e PR 48424592229 aprovadas: Node 22/24, PostgreSQL, concorrência, ACL, browser HML e backup/restore. Permanecem bloqueados banco produtivo, integração bancária e integração de aplicativos.
+
+
+## Referência normativa BR Code
+Banco Central do Brasil, Manual de Padrões para Iniciação do Pix, versão 2.10.0, especialmente seções 2.2, 2.5.1, 2.6, 2.6.2, 2.6.3 e 2.6.4: https://www.bcb.gov.br/content/estabilidadefinanceira/pix/Regulamento_Pix/II_ManualdePadroesparaIniciacaodoPix.pdf. A versão 2.11.0-rc1 é prévia, não tratada como versão final nesta rodada.

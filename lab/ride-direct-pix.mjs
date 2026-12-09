@@ -38,13 +38,13 @@ export function syntheticRideBrCode({ key, txid, amountCents, holderName = 'MOTO
   const amount = String(Math.floor(amountCents / 100)) + '.' + String(amountCents % 100).padStart(2, '0');
   const merchantAccount = field('00', 'br.gov.bcb.pix') + field('01', key);
   const additional = field('05', txid);
-  const payload = field('00', '01') + field('01', '11') + field('26', merchantAccount) +
+  const payload = field('00', '01') + field('26', merchantAccount) +
     field('52', '0000') + field('53', '986') + field('54', amount) +
     field('58', 'BR') + field('59', holderName) + field('60', city) + field('62', additional) + '6304';
   return payload + crc16(payload);
 }
 
-const policy = Object.freeze({ version: 'hml-direct-pix-v1', pointOfInitiation: '11' });
+const policy = Object.freeze({ version: 'hml-direct-pix-v1', qrType: 'STATIC' });
 const cancelReasons = new Set(['USER_CANCEL', 'SAFETY', 'DRIVER_CANCEL', 'PLATFORM_FAULT', 'NO_SHOW']);
 const disputeReasons = new Set(['AMOUNT_MISMATCH', 'PAYMENT_NOT_FOUND', 'DUPLICATE', 'LATE', 'OTHER']);
 
@@ -381,7 +381,7 @@ export function openRideDirectPixLab({ mode, path = ':memory:' } = {}) {
         environment: 'HML_NON_PAYABLE',
         amountCents: ride.fareCents,
         txid: ride.txid,
-        pointOfInitiation: policy.pointOfInitiation,
+        qrType: policy.qrType,
         payeeId: ride.driverId,
         payeeDisplayName: ride.keySnapshot.holderName,
         keyVersion: ride.keySnapshot.version,

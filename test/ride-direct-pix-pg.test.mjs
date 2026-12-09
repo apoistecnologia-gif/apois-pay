@@ -29,6 +29,8 @@ test('PostgreSQL HML: concurrent create/accept/ready, one immutable Pix, driver 
     assert.equal(pix.amountCents, 3775);
     assert.equal(pix.payeeId, actors.driver);
     assert.equal(pix.payable, false);
+    assert.equal(pix.qrType, 'STATIC');
+    assert.ok(pix.brCode.startsWith('00020126'));
     assert.equal(pix.bankVerified, false);
     assert.equal(pix.brCode.slice(-4), (await import('../lab/ride-direct-pix.mjs')).crc16(pix.brCode.slice(0, -4)));
     await assert.rejects(lab.startRide('hml-pg-ride-1', 'hml-pg-start-early', ctx('system', 4000, { pinVerified: true })));

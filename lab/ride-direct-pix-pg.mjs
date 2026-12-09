@@ -13,7 +13,7 @@ const stable = value => {
   return JSON.stringify(value);
 };
 const hash = value => createHash('sha256').update(typeof value === 'string' ? value : stable(value)).digest('hex');
-const policy = Object.freeze({ version: 'hml-direct-pix-v1', pointOfInitiation: '11' });
+const policy = Object.freeze({ version: 'hml-direct-pix-v1', qrType: 'STATIC' });
 const cancelReasons = new Set(['USER_CANCEL', 'SAFETY', 'DRIVER_CANCEL', 'PLATFORM_FAULT', 'NO_SHOW']);
 const disputeReasons = new Set(['AMOUNT_MISMATCH', 'PAYMENT_NOT_FOUND', 'DUPLICATE', 'LATE', 'OTHER']);
 const table = 'apois_pay_hml.ride_direct_pix';
@@ -351,7 +351,7 @@ export function openPgRideDirectPixLab({ mode, password } = {}) {
           'Pix indisponível; não emitir segunda cobrança');
         return {
           environment: 'HML_NON_PAYABLE', amountCents: ride.fareCents, txid: ride.txid,
-          pointOfInitiation: policy.pointOfInitiation, payeeId: ride.driverId,
+          qrType: policy.qrType, payeeId: ride.driverId,
           payeeDisplayName: ride.keySnapshot.holderName, keyVersion: ride.keySnapshot.version,
           brCode: ride.brCode, payable: false, bankVerified: false, custody: false, commissionCents: 0
         };

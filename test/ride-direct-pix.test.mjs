@@ -39,7 +39,8 @@ test('Pix is not created until an accepted driver exists and passenger confirms 
     assert.equal(pix.bankVerified, false);
     assert.equal(pix.custody, false);
     assert.equal(pix.commissionCents, 0);
-    assert.equal(pix.pointOfInitiation, '11');
+    assert.equal(pix.qrType, 'STATIC');
+    assert.ok(pix.brCode.startsWith('00020126'), 'QR estático segue a estrutura do exemplo BCB sem campo 01');
     assert.equal(pix.brCode.slice(-4), crc16(pix.brCode.slice(0, -4)));
     assert.match(pix.brCode, /br\.gov\.bcb\.pix/);
     assert.match(pix.brCode, /motorista@example\.invalid/);
@@ -191,4 +192,11 @@ test('BR Code rejects production keys and has a valid CRC16 over the exact paylo
   assert.equal(code.slice(-4), crc16(code.slice(0, -4)));
   assert.throws(() => syntheticRideBrCode({ ...args, key: 'real@bank.com' }));
   assert.throws(() => syntheticRideBrCode({ ...args, txid: 'not-a-txid' }));
+});
+
+
+test('CRC16 confere com o vetor oficial de QR estático do Manual Pix BCB 2.10.0', () => {
+  const vector = '00020126580014br.gov.bcb.pix0136123e4567-e12b-12d1-a456-4266554400005204000053039865802BR5913Fulano de Tal6008BRASILIA62070503***63041D3D';
+  assert.equal(vector.slice(-4), '1D3D');
+  assert.equal(crc16(vector.slice(0, -4)), '1D3D');
 });
