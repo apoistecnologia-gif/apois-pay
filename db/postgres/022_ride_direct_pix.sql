@@ -76,7 +76,7 @@ BEGIN
   IF NEW.version<>OLD.version+1 OR NEW.updated_at<OLD.updated_at
     THEN RAISE EXCEPTION 'Ride Pix version/time regression'; END IF;
   IF NOT EXISTS(
-    SELECT 1 FROM ride_direct_pix_events e
+    SELECT 1 FROM apois_pay_hml.ride_direct_pix_events e
     WHERE e.event_id=NEW.data->>'lastEventId' AND e.ride_id=NEW.ride_id
       AND e.data->'result'->>'version'=NEW.version::text
   ) THEN RAISE EXCEPTION 'Ride Pix event/update binding mismatch'; END IF;
