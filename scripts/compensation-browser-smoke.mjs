@@ -68,6 +68,22 @@ try{
  await evaluate("window.confirm=()=>true;document.querySelector('#decisions button').click();true");
  await until(()=>evaluate("document.getElementById('summary').textContent.includes('Isento')&&document.getElementById('events').children.length===2"));
  assert.equal(store.read(rideId,ctx('reviewer')).status,'WAIVED');
+ // Real UI interaction with independent refund review and refund filter.
+ store.event(rideId,{eventId:'hml-browser-late',type:'REPORT_PAYMENT_EXCEPTION',category:'LATE',paymentRef:'hml-browser-payment',amountCents:320},ctx('passenger'));
+ store.event(rideId,{eventId:'hml-browser-refund-declare',type:'REFUND_DECLARED',paymentRef:'hml-browser-payment',refundRef:'hml-browser-refund',amountCents:320},ctx('driver'));
+ store.event(rideId,{eventId:'hml-browser-refund-ack',type:'REFUND_ACKNOWLEDGED',refundRef:'hml-browser-refund',amountCents:320},ctx('passenger'));
+ await evaluate("document.getElementById('reviewFilter').value='refund';document.getElementById('filter').click();true");
+ await until(()=>evaluate("document.getElementById('notice').textContent.includes('caso(s)')&&document.querySelector('#cases button')!==null"));
+ await evaluate("document.querySelector('#cases button').click();true");await until(()=>evaluate("!document.getElementById('refundReviewForm').hidden&&document.getElementById('refundRef').value==='hml-browser-refund'"));
+ const before=store.read(rideId,ctx('reviewer'));
+ await evaluate("document.getElementById('refundOutcome').value='DECLARATIONS_REVIEWED';document.getElementById('refundReason').value='DECLARATIONS_MATCH';window.confirm=()=>true;document.getElementById('refundReviewSave').click();true");
+ await until(()=>evaluate("document.getElementById('refundReviewRows').textContent.includes('DECLARATIONS_REVIEWED')&&document.getElementById('refundReviewForm').hidden"));
+ assert.deepEqual(store.read(rideId,ctx('reviewer')),before);assert.equal(store.refundReviews(rideId,{},ctx('reviewer')).items[0].bankVerified,false);
+ await capture('13-compensacoes-revisao-devolucao',true);
+ await evaluate("document.getElementById('logout').click();true");await login('hml-auditor');
+ await evaluate("document.querySelector('#cases button').click();true");await until(()=>evaluate("document.getElementById('refundReviewRows').textContent.includes('DECLARATIONS_REVIEWED')"));
+ assert.ok(await evaluate("document.getElementById('refundReviewForm').hidden"));
+ console.log('PASS refund browser: filter, persisted review, no charge change, auditor read-only.');
  await rpc('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});await until(()=>evaluate('innerWidth===390'));assert.ok(await evaluate('document.documentElement.scrollWidth<=innerWidth'));
  await capture('12-compensacoes-mobile');await evaluate("document.getElementById('logout').click();true");assert.ok(await evaluate("document.getElementById('workspace').hidden&&document.getElementById('cases').children.length===0"));assert.equal(errors.length,0);
  console.log('PASS compensation browser: auditor read-only, reviewer records and applies persisted decision, mobile, logout.');

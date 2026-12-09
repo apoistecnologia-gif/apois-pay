@@ -42,7 +42,7 @@ export function makeCompensationGateway({mode,store,publicKey,actors,clock=Date.
      if(u.pathname==='/hml/admin/cases')return send(res,200,{...await store.adminList(q,ctx),canReview:ctx.role==='reviewer'});
      if(m&&!m[2]&&!Object.keys(q).length)return send(res,200,await store.adminRead(m[1],ctx));
      if(m?.[2]==='history')return send(res,200,await store.adminHistory(m[1],q,ctx));
-     if(m?.[2]==='refund-reviews'&&!Object.keys(q).length)return send(res,200,await store.refundReviews(m[1],ctx));
+     if(m?.[2]==='refund-reviews')return send(res,200,await store.refundReviews(m[1],q,ctx));
     }
     if(req.method==='POST'&&m?.[2]==='refund-reviews'&&!Object.keys(q).length){if(ctx.role!=='reviewer')return send(res,403,{error:'forbidden'});return send(res,200,await store.recordRefundReview(m[1],await body(req),ctx));}
     if(req.method==='POST'&&m?.[2]==='decisions'&&!Object.keys(q).length){

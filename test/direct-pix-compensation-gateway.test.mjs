@@ -118,9 +118,18 @@ async function scenario(store,tag){
   const reviewed=await req(reviewPath,'hml-reviewer',rr);assert.equal(reviewed.status,200);assert.equal(reviewed.data.transferExecuted,false);assert.equal(reviewed.data.bankVerified,false);
   assert.deepEqual((await req(reviewPath,'hml-reviewer',rr)).data,reviewed.data);
   assert.equal((await req(reviewPath,'hml-reviewer',{...rr,reviewId:'hml-review-conflict-'+tag})).status,409);
-  assert.equal((await req(reviewPath,'hml-auditor')).data.length,1);
-  assert.equal((await req(detail,'hml-auditor')).data.status,closed.status);
-  assert.equal((await req(detail,'hml-auditor')).data.caseVersion,closed.caseVersion);
+  assert.equal(reviewed.data.declarationEventId,'hml-'+tag+'-protocol-refund');assert.equal(reviewed.data.acknowledgmentEventId,'hml-'+tag+'-protocol-ack');
+  const secondRefund={...refund,refundRef:'hml-refund-second-'+tag,amountCents:120};
+  assert.equal((await post(driver,'REFUND_DECLARED','second-refund',secondRefund)).status,200);
+  const newer=(await req(detail,'hml-auditor')).data;
+  const rr2={...rr,reviewId:'hml-refund-review2-'+tag,refundRef:secondRefund.refundRef,caseVersion:newer.caseVersion};
+  assert.equal((await req(reviewPath,'hml-reviewer',rr2)).status,409);
+  assert.equal((await req(reviewPath,'hml-reviewer',{...rr2,outcome:'NEEDS_EVIDENCE',reasonCode:'EVIDENCE_INSUFFICIENT'})).status,200);
+  const rp=(await req(reviewPath+'?limit=1','hml-auditor')).data;assert.equal(rp.items.length,1);assert.ok(rp.next);assert.deepEqual(rp.currentRefundRefs,[secondRefund.refundRef]);
+  const rp2=(await req(reviewPath+'?limit=1&after='+rp.next,'hml-auditor')).data;assert.equal(rp2.items.length,1);assert.equal(rp2.next,null);assert.notEqual(rp.items[0].reviewId,rp2.items[0].reviewId);
+  assert.equal((await req(reviewPath+'?limit=0','hml-auditor')).status,409);
+  assert.equal((await req(detail,'hml-auditor')).data.status,newer.status);
+  assert.equal((await req(detail,'hml-auditor')).data.caseVersion,newer.caseVersion);
   const html=await fetch(origin+'/hml/admin');assert.equal(html.status,200);assert.match(html.headers.get('content-security-policy'),/frame-ancestors 'none'/);assert.match(await html.text(),/Central de compensações/);
  }finally{await gateway.close();}
 }

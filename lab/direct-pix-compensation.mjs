@@ -6,7 +6,7 @@ import {isReview,validateDecision,assertCurrentDecision,decisionContext,sameDeci
 import {adminAuth,pageOptions,page,caseView,eventView,decisionView,evidenceReference} from './direct-compensation-admin.mjs';
 import {auditRecord,inboxAuth,inboxOptions,inboxView} from './direct-compensation-audit.mjs';
 import {canonicalFingerprint,legacyFingerprint,fingerprintMatches,policySnapshot,reviewWindow} from './direct-compensation-policy.mjs';
-import {refundReviewInput,assertRefundReviewCurrent,refundReviewRequestMatches} from './direct-compensation-refund-review.mjs';
+import {refundReviewInput,assertRefundReviewCurrent,refundReviewRequestMatches,refundEvidence} from './direct-compensation-refund-review.mjs';
 import {protocolTypes,applyProtocol,rememberOrdinaryPayment} from './direct-compensation-protocol.mjs';
 const check=(x,m)=>{if(!x)throw Error(m);};
 const id=x=>typeof x==='string'&&/^hml-[A-Za-z0-9_-]{1,80}$/.test(x);
@@ -95,6 +95,18 @@ export function openCompensationLab({mode,path=':memory:',policy=defaultPolicy}=
  CREATE TRIGGER IF NOT EXISTS refund_reviews_no_update BEFORE UPDATE ON refund_reviews BEGIN SELECT RAISE(ABORT,'append only'); END;
  CREATE TRIGGER IF NOT EXISTS refund_reviews_no_delete BEFORE DELETE ON refund_reviews BEGIN SELECT RAISE(ABORT,'append only'); END;
  CREATE TRIGGER IF NOT EXISTS comp_policy_immutable BEFORE UPDATE ON obligations WHEN json_extract(NEW.data,'$.policySnapshot') IS NOT json_extract(OLD.data,'$.policySnapshot') OR json_extract(NEW.data,'$.policyVersion') IS NOT json_extract(OLD.data,'$.policyVersion') BEGIN SELECT RAISE(ABORT,'immutable policy'); END;`);
+ db.exec(`CREATE TRIGGER IF NOT EXISTS comp_amount_guard_insert BEFORE INSERT ON obligations WHEN (COALESCE(json_type(NEW.data,'$.paymentClaims'),'array')<>'array' OR COALESCE(json_type(NEW.data,'$.refundClaims'),'array')<>'array'
+ OR COALESCE(json_array_length(NEW.data,'$.paymentClaims'),0)>16 OR COALESCE(json_array_length(NEW.data,'$.refundClaims'),0)>16
+ OR EXISTS(SELECT 1 FROM json_each(NEW.data,'$.paymentClaims') p WHERE COALESCE(json_type(p.value,'$.paymentRef'),'')<>'text' OR COALESCE(json_extract(p.value,'$.category'),'') NOT IN ('ORDINARY','PARTIAL','DUPLICATE','LATE','UNCERTAIN') OR NOT COALESCE((json_extract(p.value,'$.category')='UNCERTAIN' AND json_type(p.value,'$.amountCents')='null') OR (json_type(p.value,'$.amountCents')='integer' AND json_extract(p.value,'$.amountCents') BETWEEN 1 AND 1000000),0) OR (json_extract(p.value,'$.category')='ORDINARY' AND json_extract(p.value,'$.amountCents')<>json_extract(NEW.data,'$.amountCents')) OR (json_extract(p.value,'$.category')='PARTIAL' AND json_extract(p.value,'$.amountCents')>=json_extract(NEW.data,'$.amountCents')))
+ OR EXISTS(SELECT 1 FROM json_each(NEW.data,'$.paymentClaims') p GROUP BY json_extract(p.value,'$.paymentRef') HAVING count(*)>1)
+ OR EXISTS(SELECT 1 FROM json_each(NEW.data,'$.refundClaims') r WHERE COALESCE(json_type(r.value,'$.refundRef'),'')<>'text' OR COALESCE(json_type(r.value,'$.amountCents'),'')<>'integer' OR json_extract(r.value,'$.amountCents') NOT BETWEEN 1 AND 1000000 OR NOT EXISTS(SELECT 1 FROM json_each(NEW.data,'$.paymentClaims') p WHERE json_extract(p.value,'$.paymentRef')=json_extract(r.value,'$.paymentRef') AND json_type(p.value,'$.amountCents')='integer' AND json_extract(p.value,'$.amountCents') >= (SELECT sum(json_extract(n.value,'$.amountCents')) FROM json_each(NEW.data,'$.refundClaims') n WHERE json_extract(n.value,'$.paymentRef')=json_extract(r.value,'$.paymentRef'))) OR EXISTS(SELECT 1 FROM json_each(NEW.data,'$.paymentClaims') p WHERE json_extract(p.value,'$.paymentRef')=json_extract(r.value,'$.refundRef')))
+ OR EXISTS(SELECT 1 FROM json_each(NEW.data,'$.refundClaims') r GROUP BY json_extract(r.value,'$.refundRef') HAVING count(*)>1)) BEGIN SELECT RAISE(ABORT,'invalid declaration amounts'); END;
+ CREATE TRIGGER IF NOT EXISTS comp_amount_guard_update BEFORE UPDATE ON obligations WHEN (COALESCE(json_type(NEW.data,'$.paymentClaims'),'array')<>'array' OR COALESCE(json_type(NEW.data,'$.refundClaims'),'array')<>'array'
+ OR COALESCE(json_array_length(NEW.data,'$.paymentClaims'),0)>16 OR COALESCE(json_array_length(NEW.data,'$.refundClaims'),0)>16
+ OR EXISTS(SELECT 1 FROM json_each(NEW.data,'$.paymentClaims') p WHERE COALESCE(json_type(p.value,'$.paymentRef'),'')<>'text' OR COALESCE(json_extract(p.value,'$.category'),'') NOT IN ('ORDINARY','PARTIAL','DUPLICATE','LATE','UNCERTAIN') OR NOT COALESCE((json_extract(p.value,'$.category')='UNCERTAIN' AND json_type(p.value,'$.amountCents')='null') OR (json_type(p.value,'$.amountCents')='integer' AND json_extract(p.value,'$.amountCents') BETWEEN 1 AND 1000000),0) OR (json_extract(p.value,'$.category')='ORDINARY' AND json_extract(p.value,'$.amountCents')<>json_extract(NEW.data,'$.amountCents')) OR (json_extract(p.value,'$.category')='PARTIAL' AND json_extract(p.value,'$.amountCents')>=json_extract(NEW.data,'$.amountCents')))
+ OR EXISTS(SELECT 1 FROM json_each(NEW.data,'$.paymentClaims') p GROUP BY json_extract(p.value,'$.paymentRef') HAVING count(*)>1)
+ OR EXISTS(SELECT 1 FROM json_each(NEW.data,'$.refundClaims') r WHERE COALESCE(json_type(r.value,'$.refundRef'),'')<>'text' OR COALESCE(json_type(r.value,'$.amountCents'),'')<>'integer' OR json_extract(r.value,'$.amountCents') NOT BETWEEN 1 AND 1000000 OR NOT EXISTS(SELECT 1 FROM json_each(NEW.data,'$.paymentClaims') p WHERE json_extract(p.value,'$.paymentRef')=json_extract(r.value,'$.paymentRef') AND json_type(p.value,'$.amountCents')='integer' AND json_extract(p.value,'$.amountCents') >= (SELECT sum(json_extract(n.value,'$.amountCents')) FROM json_each(NEW.data,'$.refundClaims') n WHERE json_extract(n.value,'$.paymentRef')=json_extract(r.value,'$.paymentRef'))) OR EXISTS(SELECT 1 FROM json_each(NEW.data,'$.paymentClaims') p WHERE json_extract(p.value,'$.paymentRef')=json_extract(r.value,'$.refundRef')))
+ OR EXISTS(SELECT 1 FROM json_each(NEW.data,'$.refundClaims') r GROUP BY json_extract(r.value,'$.refundRef') HAVING count(*)>1)) BEGIN SELECT RAISE(ABORT,'invalid declaration amounts'); END;`);
  const get=rideId=>{const row=db.prepare('SELECT data FROM obligations WHERE ride_id=?').get(rideId);return row?JSON.parse(row.data):null;};
  const transaction=fn=>{db.exec('BEGIN IMMEDIATE');try{const result=fn();db.exec('COMMIT');return result;}catch(e){db.exec('ROLLBACK');throw e;}};
  const system=(ctx)=>check(ctx?.mode===mode&&ctx.role==='system'&&ctx.actorId==='hml-system'&&int(ctx.now),'Contexto HML inválido');
@@ -150,12 +162,18 @@ export function openCompensationLab({mode,path=':memory:',policy=defaultPolicy}=
   db.prepare('INSERT INTO notification_receipts VALUES (?,?,?) ON CONFLICT DO NOTHING').run(eventId,ctx.role,ctx.now);
   return {eventId,readAt:db.prepare('SELECT read_at FROM notification_receipts WHERE event_id=? AND recipient_role=?').get(eventId,ctx.role).read_at};
  });},
- refundReviews(ride,ctx){adminAuth(ctx);check(get(ride),'Não encontrado');return db.prepare('SELECT data FROM refund_reviews WHERE ride_id=? ORDER BY case_version,review_id LIMIT 100').all(ride).map(x=>JSON.parse(x.data));},
+ refundReviews(ride,q,ctx){adminAuth(ctx);const o=get(ride);check(o,'Não encontrado');const {after,limit}=inboxOptions(q);
+  const rows=db.prepare('SELECT data FROM refund_reviews WHERE ride_id=? AND review_id>? ORDER BY review_id LIMIT ?').all(ride,after,limit+1).map(x=>JSON.parse(x.data));
+  const currentRefundRefs=db.prepare('SELECT refund_ref FROM refund_reviews WHERE ride_id=? AND case_version=? ORDER BY refund_ref').all(ride,o.caseVersion).map(x=>x.refund_ref);
+  return {...page(rows,limit,'reviewId'),currentRefundRefs};
+ },
  recordRefundReview(ride,d,ctx){return transaction(()=>{
   const o=get(ride);check(o,'Não encontrado');authorize(ctx,o);const v=refundReviewInput(o,d,ctx);
   const old=db.prepare('SELECT data FROM refund_reviews WHERE review_id=?').get(v.reviewId);
   if(old)return refundReviewRequestMatches(JSON.parse(old.data),d,ride,ctx);
-  assertRefundReviewCurrent(o,v,ctx);const record={...v,createdAt:ctx.now};
+  assertRefundReviewCurrent(o,v,ctx);
+  const rows=db.prepare("SELECT e.event_id,a.data FROM events e JOIN event_audit a USING(event_id) WHERE e.ride_id=? AND json_extract(a.data,'$.protocol.refundRef')=?").all(ride,v.refundRef).map(x=>({eventId:x.event_id,data:JSON.parse(x.data)}));
+  const record={...v,...refundEvidence(o,v,rows),createdAt:ctx.now};
   db.prepare('INSERT INTO refund_reviews VALUES(?,?,?,?,?)').run(v.reviewId,ride,v.refundRef,v.caseVersion,JSON.stringify(record));return record;
  });},
  recordDecision(rideId,d,ctx){return transaction(()=>{

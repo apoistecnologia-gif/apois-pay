@@ -5,7 +5,7 @@ import {isReview,validateDecision,assertCurrentDecision,decisionContext,sameDeci
 import {adminAuth,pageOptions,page,caseView,eventView,decisionView,evidenceReference} from './direct-compensation-admin.mjs';
 import {auditRecord,inboxAuth,inboxOptions,inboxView} from './direct-compensation-audit.mjs';
 import {canonicalFingerprint,legacyFingerprint,fingerprintMatches,policySnapshot,reviewWindow} from './direct-compensation-policy.mjs';
-import {refundReviewInput,assertRefundReviewCurrent,refundReviewRequestMatches} from './direct-compensation-refund-review.mjs';
+import {refundReviewInput,assertRefundReviewCurrent,refundReviewRequestMatches,refundEvidence} from './direct-compensation-refund-review.mjs';
 import {openCompensationLab,defaultPolicy,validatedPolicy,applyCompensationTransition,syntheticBrCode} from './direct-pix-compensation.mjs';
 const check=(v,m)=>{if(!v)throw Error(m);};
 const id=v=>typeof v==='string'&&/^hml-[A-Za-z0-9_-]{1,80}$/.test(v);
@@ -54,12 +54,18 @@ export function openPgCompensationLab({mode,password,policy=defaultPolicy}={}){
   await c.query('INSERT INTO '+receipts+' VALUES($1,$2,$3) ON CONFLICT DO NOTHING',[eventId,ctx.role,ctx.now]);
   return {eventId,readAt:Number((await c.query('SELECT read_at FROM '+receipts+' WHERE event_id=$1 AND recipient_role=$2',[eventId,ctx.role])).rows[0].read_at)};
  }),
- refundReviews:(ride,ctx)=>tx(async c=>{adminAuth(ctx);await get(c,ride);return (await c.query('SELECT data FROM '+refundReviews+' WHERE ride_id=$1 ORDER BY case_version,review_id LIMIT 100',[ride])).rows.map(x=>x.data);}),
+ refundReviews:(ride,q,ctx)=>tx(async c=>{adminAuth(ctx);const o=await get(c,ride);const {after,limit}=inboxOptions(q);
+  const rows=(await c.query('SELECT data FROM '+refundReviews+' WHERE ride_id=$1 AND review_id>$2 ORDER BY review_id LIMIT $3',[ride,after,limit+1])).rows.map(x=>x.data);
+  const currentRefundRefs=(await c.query('SELECT refund_ref FROM '+refundReviews+' WHERE ride_id=$1 AND case_version=$2 ORDER BY refund_ref',[ride,o.caseVersion])).rows.map(x=>x.refund_ref);
+  return {...page(rows,limit,'reviewId'),currentRefundRefs};
+ }),
  recordRefundReview:(ride,d,ctx)=>tx(async c=>{
   const o=await get(c,ride,true);authorize(o,ctx);const v=refundReviewInput(o,d,ctx);
   const old=(await c.query('SELECT data FROM '+refundReviews+' WHERE review_id=$1',[v.reviewId])).rows[0]?.data;
   if(old)return refundReviewRequestMatches(old,d,ride,ctx);
-  assertRefundReviewCurrent(o,v,ctx);const record={...v,createdAt:ctx.now};
+  assertRefundReviewCurrent(o,v,ctx);
+  const rows=(await c.query("SELECT e.event_id,a.data FROM "+events+" e JOIN "+audit+" a USING(event_id) WHERE e.ride_id=$1 AND a.data#>>'{protocol,refundRef}'=$2",[ride,v.refundRef])).rows.map(x=>({eventId:x.event_id,data:x.data}));
+  const record={...v,...refundEvidence(o,v,rows),createdAt:ctx.now};
   await c.query('INSERT INTO '+refundReviews+' VALUES($1,$2,$3,$4,$5)',[v.reviewId,ride,v.refundRef,v.caseVersion,JSON.stringify(record)]);return record;
  }),
  recordDecision:(ride,d,ctx)=>tx(async c=>{

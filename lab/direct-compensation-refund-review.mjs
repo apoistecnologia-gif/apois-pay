@@ -12,3 +12,13 @@ export function refundReviewInput(o,d,c){
 export function assertRefundReviewCurrent(o,d,c){check(d.caseVersion===o.caseVersion&&c.now>=o.updatedAt,'Versão desatualizada');const refund=o.refundClaims.find(x=>x.refundRef===d.refundRef);check(d.outcome!=='DECLARATIONS_REVIEWED'||refund.acknowledgedAt!==null,'Declarações bilaterais ausentes');}
 export function refundReviewRetry(old,d){const {createdAt,...prior}=old;check(canonicalFingerprint(prior)===canonicalFingerprint(d),'Conflito de revisão');return old;}
 export function refundReviewRequestMatches(old,d,ride,ctx){check(ctx.role==='reviewer'&&ctx.actorId===old.actorId&&old.rideId===ride&&['reviewId','refundRef','caseVersion','outcome','reasonCode'].every(k=>old[k]===d[k])&&Object.keys(d).length===5,'Conflito de revisão');return old;}
+
+// Only persisted synthetic audit events are evidence references, never bank evidence.
+export function refundEvidence(o,d,rows){
+ const r=o.refundClaims.find(x=>x.refundRef===d.refundRef);
+ const matching=rows.filter(x=>x.data.protocol?.refundRef===r.refundRef);
+ const declarations=matching.filter(x=>x.data.type==='REFUND_DECLARED'&&x.data.actorId===o.driverId&&x.data.actorRole==='driver'&&x.data.protocol.paymentRef===r.paymentRef&&x.data.protocol.amountCents===r.amountCents&&x.data.at===r.declaredAt);
+ const acknowledgments=matching.filter(x=>x.data.type==='REFUND_ACKNOWLEDGED'&&x.data.actorId===o.passengerId&&x.data.actorRole==='passenger'&&x.data.protocol.amountCents===r.amountCents&&x.data.at===r.acknowledgedAt);
+ check(declarations.length===1&&(r.acknowledgedAt===null?acknowledgments.length===0:acknowledgments.length===1),'Trilha de devolução incompleta');
+ return {declarationEventId:declarations[0].eventId,acknowledgmentEventId:acknowledgments[0]?.eventId??null};
+}
