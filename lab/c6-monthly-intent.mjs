@@ -33,12 +33,12 @@ function add(db,identity,list,operation,phase,payload){const r={seq:list.length+
 const event=(list,op,phase)=>list.find(r=>r.operation===op&&r.phase===phase);
 const payload=r=>r?JSON.parse(r.payload):null;
 function sync(anchorRows,journal,identity){return tx(journal,()=>{const local=rows(journal,identity);check(local.length<=anchorRows.length&&local.every((r,i)=>r.digest===anchorRows[i].digest),'Diário adiantado ou divergente da âncora; bloqueado');for(const r of anchorRows.slice(local.length))journal.prepare('INSERT INTO journal VALUES(?,?,?,?,?,?)').run(...fields(r),r.digest);return local.length<anchorRows.length;});}
-export function openMonthlyIntent({mode,anchorPath,journalPath,anchorId}){
+export function openMonthlyIntent({mode,anchorPath,journalPath,anchorId,minimumCheckpoint}){
  check(mode==='simulation_only'&&id(anchorId),'Somente HML e identidade explícita');checkDistinct(anchorPath,journalPath);
  const a=openFile(anchorPath,'anchor',anchorId);let j;try{j=openFile(journalPath,'journal',anchorId);}catch(e){a.close();throw e;}
  // Always acquire the authoritative lock first; sync before a new transition,
  // then commit the anchor BEFORE projecting it to the local journal.
- function run(fn){const result=tx(a,()=>{const list=rows(a,anchorId);sync(list,j,anchorId);return fn(list);});tx(a,()=>sync(rows(a,anchorId),j,anchorId));return result;}
+ function run(fn){const result=tx(a,()=>{const list=rows(a,anchorId);if(minimumCheckpoint!==undefined){check(minimumCheckpoint.anchorId===anchorId&&Number.isSafeInteger(minimumCheckpoint.seq)&&minimumCheckpoint.seq>=0&&minimumCheckpoint.seq<=list.length&&minimumCheckpoint.digest===(minimumCheckpoint.seq===0?initialHash(anchorId):list[minimumCheckpoint.seq-1]?.digest),'Checkpoint mínimo ausente ou divergente');}sync(list,j,anchorId);return fn(list);});tx(a,()=>sync(rows(a,anchorId),j,anchorId));return result;}
  function statusOf(list,op){const prepared=event(list,op,'PREPARED'),claim=event(list,op,'CLAIMED'),obs=payload(event(list,op,'OBSERVED')),reconciled=payload(event(list,op,'RECONCILED'));return {operation:op,state:reconciled?'RECONCILED_SIMULATED':claim?'UNCERTAIN_NO_RETRY':prepared?'PREPARED':'NOT_PREPARED',claimed:!!claim,observation:obs?.result??null,referenceDigest:reconciled?.referenceDigest??null,networkAllowed:false,bankAuthenticated:false};}
  function opCheck(op){check(operations.includes(op),'Operação inválida');}
  return Object.freeze({
@@ -50,7 +50,7 @@ export function openMonthlyIntent({mode,anchorPath,journalPath,anchorId}){
   reconcile(op,{result,reference}={}){opCheck(op);check(['matched_simulated','not_found','ambiguous'].includes(result),'Consulta inválida');check(result==='matched_simulated'?id(reference):reference===undefined,'Referência inválida');
    return run(list=>{check(event(list,op,'CLAIMED'),'Reserva ausente');const current=statusOf(list,op);if(result!=='matched_simulated')return current;const v={referenceDigest:hash(reference),evidenceTrust:'unverified_simulation'};const old=payload(event(list,op,'RECONCILED')),obs=payload(event(list,op,'OBSERVED'));check(!obs?.referenceDigest||obs.referenceDigest===v.referenceDigest,'Referência divergente');if(old){check(old.referenceDigest===v.referenceDigest,'Reconciliação conflitante');return current;}
    add(a,anchorId,list,op,'RECONCILED',v);return statusOf(rows(a,anchorId),op);});},
-  status(){return run(list=>({mode:'simulation_only',fixtureId:fixed.fixtureId,operations:operations.map(op=>statusOf(list,op)),anchorHead:list.at(-1)?.digest??initialHash(anchorId),networkAllowed:false,bankAuthenticated:false,externalAnchorVerified:false}));},
+  status(){return run(list=>({mode:'simulation_only',fixtureId:fixed.fixtureId,operations:operations.map(op=>statusOf(list,op)),anchorHead:list.at(-1)?.digest??initialHash(anchorId),anchorSeq:list.length,networkAllowed:false,bankAuthenticated:false,externalAnchorVerified:false}));},
   close(){j.close();a.close();}
  });
 }
