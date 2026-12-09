@@ -253,3 +253,20 @@ test('PG monthly reservation: concurrent retry, provider conflict and C6 isolati
   const {Pool}=await import('pg');const pool=new Pool({host:'127.0.0.1',port:55432,database:'apois_pay_hml',user:'apois_pay_app',password:config.password});const c=await pool.connect();try{await c.query('SET ROLE apois_pay_runtime');for(const privilege of ['UPDATE','DELETE','TRUNCATE'])assert.equal((await c.query("SELECT has_table_privilege(current_user,'apois_pay_hml.monthly_pix_reservations',$1) AS allowed",[privilege])).rows[0].allowed,false);}finally{c.release();await pool.end();}
  }finally{if(s)await s.close();}
 });
+
+test('PG fixture binding: concurrent retry, unique order/payment, ACL and persistence',{skip:!enabled},async()=>{
+ const config={password:process.env.APOIS_PAY_HML_APP_PASSWORD};let s=await openPostgresStore(config);
+ const input={partnerId:'hml-bind-pg-one',period:'2026-12',dueDate:'2026-12-15',planId:'driver',provider:'mercadopago'};
+ try{
+  const a=await s.reserveMonthlyPix(input),b=await s.reserveMonthlyPix({...input,partnerId:'hml-bind-pg-two'});
+  const fields=r=>({reference:r.reference,snapshotHash:r.snapshotHash,externalReference:r.externalReference,amountCents:r.amountCents,orderId:'hml-mp-order-pgfixture1',paymentId:'hml-mp-payment-pgfixture1'});
+  const p=fields(a);await assert.rejects(async()=>s.bindMonthlyPixFixture({...p,amountCents:5000}));await assert.rejects(s.bindMonthlyPixFixture({...p,snapshotHash:'b'.repeat(64)}),Conflict);
+  const rs=await Promise.all(Array.from({length:8},()=>s.bindMonthlyPixFixture(p)));assert.equal(rs.filter(x=>!x.replayed).length,1);assert.ok(rs.every(x=>!x.orderCreated&&!x.bankAuthenticated&&!x.settled&&!x.accessGranted));
+  await assert.rejects(s.bindMonthlyPixFixture({...p,orderId:'hml-mp-order-different'}),Conflict);await assert.rejects(s.bindMonthlyPixFixture(fields(b)),Conflict);
+  await s.close();s=null;s=await openPostgresStore(config);assert.equal((await s.getMonthlyPixFixtureBinding(a.reference)).paymentId,p.paymentId);
+  const {Pool}=await import('pg');const pool=new Pool({host:'127.0.0.1',port:55432,database:'apois_pay_hml',user:'apois_pay_app',password:config.password});const client=await pool.connect();
+  try{await client.query('SET ROLE apois_pay_runtime');for(const privilege of ['UPDATE','DELETE','TRUNCATE'])assert.equal((await client.query("SELECT has_table_privilege(current_user,'apois_pay_hml.monthly_pix_fixture_bindings',$1) AS allowed",[privilege])).rows[0].allowed,false);
+  await assert.rejects(client.query("INSERT INTO apois_pay_hml.monthly_pix_fixture_bindings VALUES($1,$2,$3,$4,$5,$6)",[b.reference,'a'.repeat(64),b.externalReference,9990,'hml-mp-order-invalid','hml-mp-payment-invalid']));
+  }finally{client.release();await pool.end();}
+ }finally{if(s)await s.close();}
+});

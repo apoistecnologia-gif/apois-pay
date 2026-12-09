@@ -1,4 +1,4 @@
-import {monthlyReservationInput,monthlyReservationView,assertReservationMatch} from './monthly-pix-reservation.mjs';
+import {monthlyReservationInput,monthlyReservationView,assertReservationMatch,monthlyFixtureBindingInput,assertFixtureReservation,monthlyFixtureBindingView,assertFixtureBindingMatch} from './monthly-pix-reservation.mjs';
 // PostgreSQL exclusivamente local e descartável. Nenhuma conexão de produção.
 import {randomUUID,createHash} from 'node:crypto';
 import {calculateSplit,identifier,fail} from './split.mjs';
@@ -73,7 +73,7 @@ export async function openPostgresStore({password,port=55432,requireFinancialPro
     const last=await row(c,'SELECT * FROM review_actions WHERE operation_id=$1 ORDER BY seq DESC LIMIT 1',[r.id]);
     return reviewView(await serialize(c,r),stateOut(r),Number(counts.bad)>0,Number(counts.matched)>0,reviewOut(last));
   }
-  try{await tx(async c=>{await c.query('SELECT id FROM operations LIMIT 0');await c.query('SELECT adjustment_id FROM simulated_adjustments LIMIT 0');await c.query('SELECT id FROM tariff_profiles LIMIT 0');await c.query('SELECT recipient_id FROM recipient_finance_profiles LIMIT 0');await c.query('SELECT seq FROM review_actions LIMIT 0');await c.query('SELECT operator_id FROM operator_totp_steps LIMIT 0');await c.query('SELECT actor FROM audit LIMIT 0');await c.query('SELECT seq FROM c6_mock_attempts LIMIT 0');await c.query('SELECT reference FROM c6_subscriptions LIMIT 0');await c.query('SELECT seq FROM c6_subscription_events LIMIT 0');await c.query('SELECT reference FROM c6_subscription_renewals LIMIT 0');await c.query('SELECT reference FROM monthly_pix_reservations LIMIT 0');});}catch(e){await pool.end();throw e;}
+  try{await tx(async c=>{await c.query('SELECT id FROM operations LIMIT 0');await c.query('SELECT adjustment_id FROM simulated_adjustments LIMIT 0');await c.query('SELECT id FROM tariff_profiles LIMIT 0');await c.query('SELECT recipient_id FROM recipient_finance_profiles LIMIT 0');await c.query('SELECT seq FROM review_actions LIMIT 0');await c.query('SELECT operator_id FROM operator_totp_steps LIMIT 0');await c.query('SELECT actor FROM audit LIMIT 0');await c.query('SELECT seq FROM c6_mock_attempts LIMIT 0');await c.query('SELECT reference FROM c6_subscriptions LIMIT 0');await c.query('SELECT seq FROM c6_subscription_events LIMIT 0');await c.query('SELECT reference FROM c6_subscription_renewals LIMIT 0');await c.query('SELECT reference FROM monthly_pix_reservations LIMIT 0');await c.query('SELECT reference FROM monthly_pix_fixture_bindings LIMIT 0');});}catch(e){await pool.end();throw e;}
   const reserved=(c,id)=>row(c,'SELECT s.*,m.provider,m.obligation_key,m.snapshot_hash,m.external_reference FROM c6_subscriptions s JOIN monthly_pix_reservations m USING(reference) WHERE s.reference=$1',[id]);
   const sub=async(c,id,locked=false)=>{if(await reserved(c,id))throw new Conflict('Reserva multibanco fora do diário C6');const r=await row(c,'SELECT * FROM c6_subscriptions WHERE reference=$1'+(locked?' FOR UPDATE':''),[id]);if(!r)throw new Missing('Mensalidade fictícia não encontrada');return r;};
   const events=async(c,id)=>(await c.query('SELECT * FROM c6_subscription_events WHERE reference=$1 ORDER BY seq',[id])).rows;
@@ -110,6 +110,14 @@ export async function openPostgresStore({password,port=55432,requireFinancialPro
       await c.query('INSERT INTO c6_subscriptions(reference,partner_id,period,amount_cents,due_date) VALUES($1,$2,$3,$4,$5)',[p.reference,p.partnerId,p.period,p.amountCents,p.dueDate]);
       await c.query('INSERT INTO monthly_pix_reservations VALUES($1,$2,$3,$4,$5)',[p.reference,p.obligationKey,p.snapshotHash,p.provider,p.externalReference]);await audit(c,'monthly.pix_reserved',p.reference);return {...monthlyReservationView(await reserved(c,p.reference)),replayed:false};
     });},
+    bindMonthlyPixFixture(input){const p=monthlyFixtureBindingInput(input);return tx(async c=>{
+      await lock(c,'monthly-fixture:'+p.reference);
+      const r=await reserved(c,p.reference);if(!r)throw new Missing('Reserva mensal não encontrada');assertFixtureReservation(r,p,Conflict);
+      const old=(await c.query('SELECT * FROM monthly_pix_fixture_bindings WHERE reference=$1 OR order_id=$2 OR payment_id=$3',[p.reference,p.orderId,p.paymentId])).rows;
+      if(old.length){if(old.length!==1)throw new Conflict('Identificadores HML conflitantes');return {...assertFixtureBindingMatch(old[0],p,Conflict),replayed:true};}
+      const b=await row(c,'INSERT INTO monthly_pix_fixture_bindings VALUES($1,$2,$3,$4,$5,$6) RETURNING *',[p.reference,p.snapshotHash,p.externalReference,p.amountCents,p.orderId,p.paymentId]);await audit(c,'monthly.pix_fixture_bound',p.reference);return {...monthlyFixtureBindingView(b),replayed:false};
+    });},
+    getMonthlyPixFixtureBinding(id){return tx(async c=>{const r=await row(c,'SELECT * FROM monthly_pix_fixture_bindings WHERE reference=$1',[localId(id)]);if(!r)throw new Missing('Vínculo HML não encontrado');return monthlyFixtureBindingView(r);},{snapshot:true});},
     getMonthlyPixReservation(id){return tx(async c=>{const r=await reserved(c,localId(id));if(!r)throw new Missing('Reserva mensal não encontrada');return monthlyReservationView(r);},{snapshot:true});},
     registerC6Subscription(input){const p=subscriptionInput(input);return tx(async c=>{
       await lock(c,'c6-sub:'+p.reference);await lock(c,'c6-period:'+p.partnerId+':'+p.period);

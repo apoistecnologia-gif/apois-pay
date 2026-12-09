@@ -1,4 +1,4 @@
-import {monthlyReservationInput,monthlyReservationView,assertReservationMatch} from './monthly-pix-reservation.mjs';
+import {monthlyReservationInput,monthlyReservationView,assertReservationMatch,monthlyFixtureBindingInput,assertFixtureReservation,monthlyFixtureBindingView,assertFixtureBindingMatch} from './monthly-pix-reservation.mjs';
 import {DatabaseSync} from 'node:sqlite';
 import {randomUUID,createHash} from 'node:crypto';
 import {installFinancial} from './financial.mjs';
@@ -71,6 +71,18 @@ CREATE TRIGGER IF NOT EXISTS monthly_pix_binding BEFORE INSERT ON monthly_pix_re
 CREATE TRIGGER IF NOT EXISTS monthly_pix_guard_c6_events BEFORE INSERT ON c6_subscription_events WHEN EXISTS(SELECT 1 FROM monthly_pix_reservations WHERE reference=NEW.reference) BEGIN SELECT RAISE(ABORT,'monthly reservation not C6 journal'); END;
 CREATE TRIGGER IF NOT EXISTS monthly_pix_guard_c6_renewal BEFORE INSERT ON c6_subscription_renewals WHEN EXISTS(SELECT 1 FROM monthly_pix_reservations WHERE reference=NEW.reference OR reference=NEW.previous_reference) BEGIN SELECT RAISE(ABORT,'monthly reservation not C6 renewal'); END;
 `);
+  db.exec(`CREATE TABLE IF NOT EXISTS monthly_pix_fixture_bindings(
+ reference TEXT NOT NULL PRIMARY KEY REFERENCES monthly_pix_reservations(reference),
+ snapshot_hash TEXT NOT NULL,
+ external_reference TEXT NOT NULL UNIQUE,
+ amount_cents INTEGER NOT NULL CHECK(amount_cents=9990),
+ order_id TEXT NOT NULL UNIQUE CHECK(substr(order_id,1,13)='hml-mp-order-' AND length(order_id) BETWEEN 15 AND 61 AND substr(order_id,14) GLOB '[a-z0-9]*' AND substr(order_id,14) NOT GLOB '*[^a-z0-9_-]*'),
+ payment_id TEXT NOT NULL UNIQUE CHECK(substr(payment_id,1,15)='hml-mp-payment-' AND length(payment_id) BETWEEN 17 AND 63 AND substr(payment_id,16) GLOB '[a-z0-9]*' AND substr(payment_id,16) NOT GLOB '*[^a-z0-9_-]*'));
+CREATE TRIGGER IF NOT EXISTS monthly_fixture_binding_insert BEFORE INSERT ON monthly_pix_fixture_bindings WHEN NOT EXISTS(SELECT 1 FROM monthly_pix_reservations m JOIN c6_subscriptions s USING(reference) WHERE m.reference=NEW.reference AND m.provider='mercadopago' AND m.snapshot_hash=NEW.snapshot_hash AND m.external_reference=NEW.external_reference AND s.amount_cents=NEW.amount_cents) OR EXISTS(SELECT 1 FROM monthly_pix_fixture_bindings b WHERE b.reference=NEW.reference OR b.external_reference=NEW.external_reference OR b.order_id=NEW.order_id OR b.payment_id=NEW.payment_id) BEGIN SELECT RAISE(ABORT,'monthly fixture binding conflict'); END;
+CREATE TRIGGER IF NOT EXISTS monthly_fixture_binding_no_update BEFORE UPDATE ON monthly_pix_fixture_bindings BEGIN SELECT RAISE(ABORT,'monthly fixture binding immutable'); END;
+CREATE TRIGGER IF NOT EXISTS monthly_fixture_binding_no_delete BEFORE DELETE ON monthly_pix_fixture_bindings BEGIN SELECT RAISE(ABORT,'monthly fixture binding immutable'); END;
+CREATE TRIGGER IF NOT EXISTS monthly_reservation_no_replace BEFORE INSERT ON monthly_pix_reservations WHEN EXISTS(SELECT 1 FROM monthly_pix_reservations m WHERE m.reference=NEW.reference OR m.obligation_key=NEW.obligation_key OR m.snapshot_hash=NEW.snapshot_hash OR m.external_reference=NEW.external_reference) BEGIN SELECT RAISE(ABORT,'monthly reservation immutable'); END;
+`);
   const now=()=>new Date().toISOString();
   const tx=fn=>{db.exec('BEGIN IMMEDIATE');try{const value=fn();db.exec('COMMIT');return value;}catch(e){db.exec('ROLLBACK');throw e;}};
   const audit=(action,target)=>db.prepare('INSERT INTO audit(action,target,created_at,actor) VALUES(?,?,?,?)').run(action,target,now(),currentActor());
@@ -110,6 +122,14 @@ CREATE TRIGGER IF NOT EXISTS monthly_pix_guard_c6_renewal BEFORE INSERT ON c6_su
       db.prepare('INSERT INTO c6_subscriptions VALUES(?,?,?,?,?,?)').run(p.reference,p.partnerId,p.period,p.amountCents,p.dueDate,now());
       db.prepare('INSERT INTO monthly_pix_reservations VALUES(?,?,?,?,?)').run(p.reference,p.obligationKey,p.snapshotHash,p.provider,p.externalReference);audit('monthly.pix_reserved',p.reference);return {...monthlyReservationView(reserved(p.reference)),replayed:false};
     });},
+    bindMonthlyPixFixture(input){const p=monthlyFixtureBindingInput(input);return tx(()=>{
+      const r=reserved(p.reference);if(!r)throw new Missing('Reserva mensal não encontrada');assertFixtureReservation(r,p,Conflict);
+      const old=db.prepare('SELECT * FROM monthly_pix_fixture_bindings WHERE reference=? OR order_id=? OR payment_id=?').all(p.reference,p.orderId,p.paymentId);
+      if(old.length){if(old.length!==1)throw new Conflict('Identificadores HML conflitantes');return {...assertFixtureBindingMatch(old[0],p,Conflict),replayed:true};}
+      db.prepare('INSERT INTO monthly_pix_fixture_bindings VALUES(?,?,?,?,?,?)').run(p.reference,p.snapshotHash,p.externalReference,p.amountCents,p.orderId,p.paymentId);
+      audit('monthly.pix_fixture_bound',p.reference);return {...monthlyFixtureBindingView(db.prepare('SELECT * FROM monthly_pix_fixture_bindings WHERE reference=?').get(p.reference)),replayed:false};
+    });},
+    getMonthlyPixFixtureBinding(id){const r=db.prepare('SELECT * FROM monthly_pix_fixture_bindings WHERE reference=?').get(localId(id));if(!r)throw new Missing('Vínculo HML não encontrado');return monthlyFixtureBindingView(r);},
     getMonthlyPixReservation(id){const r=reserved(localId(id));if(!r)throw new Missing('Reserva mensal não encontrada');return monthlyReservationView(r);},
     registerC6Subscription(input){const p=subscriptionInput(input);return tx(()=>{
       const old=db.prepare('SELECT * FROM c6_subscriptions WHERE reference=? OR (partner_id=? AND period=?)').all(p.reference,p.partnerId,p.period);
