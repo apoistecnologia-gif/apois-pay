@@ -20,7 +20,7 @@ O script verifica Ubuntu 24.04, arquitetura suportada, ausência de serviço/usu
 Baixe o script de um commit imutável do repositório público, revise-o e execute como root:
 
 ~~~bash
-curl -fsSLo /tmp/apois-pay-hml-install.sh https://raw.githubusercontent.com/apoistecnologia-gif/apois-pay/COMMIT_DO_INSTALADOR/scripts/install-hml-vps.sh
+curl -fsSLo /tmp/apois-pay-hml-install.sh https://raw.githubusercontent.com/apoistecnologia-gif/apois-pay/49c5a2468499f918caf7383c0511e6e54319e586/scripts/install-hml-vps.sh
 sudo bash /tmp/apois-pay-hml-install.sh
 ~~~
 
