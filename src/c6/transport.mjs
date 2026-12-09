@@ -3,7 +3,7 @@ import {readFileSync,statSync} from 'node:fs';
 import {createPrivateKey,X509Certificate} from 'node:crypto';
 import {approvedAt01} from './sandbox-policy.mjs';
 import {allowedRead} from './sandbox-read-policy.mjs';
-import {allowPixFixture} from './sandbox-pix-policy.mjs';
+import {allowHistoricalPixRead} from './sandbox-pix-policy.mjs';
 // Only the sandbox authentication contract is approved. No production or other routes.
 const approvedSandboxOrigins=Object.freeze(approvedAt01?[approvedAt01.origin]:[]);
 export function validateC6Pem(cert,key,now=Date.now()){
@@ -16,8 +16,8 @@ export function createC6MtlsTransport({enabled=false,environment,origin,crtPath,
  try{if((certPem!==undefined||keyPem!==undefined)&&(crtPath!==undefined||keyPath!==undefined))throw Error();cert=certPem??read(crtPath);key=keyPem??read(keyPath);validateC6Pem(cert,key);}catch{throw Error('Certificado ou chave C6 inválidos');}
  const agent=new Agent({cert,key,rejectUnauthorized:true,minVersion:'TLSv1.2',keepAlive:true,maxSockets:4});
  return Object.freeze({mode:'sandbox',close(){agent.destroy();},request({method,path,headers={},body}){
-  if(pixFixtureKey!==undefined&&(!pixVerifyOnly||method==='GET')&&allowPixFixture({method,path,headers,body},pixFixtureKey)){
-   // Dedicated immutable synthetic fixture; no payment, refund, or other mutation.
+  if(pixFixtureKey!==undefined&&allowHistoricalPixRead({method,path,headers,body},pixFixtureKey)){
+   // Retired fixture: GET only, even if an older caller requests creation.
   }else if(method==='GET'&&readBatch===true&&allowedRead(path)){
    if(body!==undefined||Object.keys(headers).some(k=>!['Authorization','Content-Type'].includes(k))||typeof headers.Authorization!=='string'||!/^Bearer [\x21-\x7e]{1,8192}$/.test(headers.Authorization)||headers['Content-Type']!==undefined&&headers['Content-Type']!=='application/x-www-form-urlencoded')throw Error('Formato leitura C6 inválido');
   }else{

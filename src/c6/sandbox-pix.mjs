@@ -37,7 +37,8 @@ export async function executeFixture(t,token,key,{verifyOnly=false}={}){
  const checked=await call('P_01_04','GET');
  return {items,outcome:checked.status==='response_validated'&&checked.responseBody.status==='ATIVA'&&checked.responseBody.brCodeValid&&checked.responseBody.revisao===0&&[0,null].includes(checked.responseBody.receivedCount)?'charge_qr_validated_no_payment_initiated':'charge_or_qr_unconfirmed'};
 }
-export async function runPixFixture(env,{verifyOnly=false}={}){
+export async function runPixFixture(env,{verifyOnly=true}={}){
+ if(verifyOnly!==true)return {mode:'sandbox_pix_fixture',auth:{bankAuthenticated:false,networkAttempted:false},items:[],outcome:'historical_fixture_write_retired'};
  const pre=preflight(env),key=env.C6_SANDBOX_PIX_KEY;
  if(!pre.ready||!validPixKey(key))return {mode:'sandbox_pix_fixture',auth:pre,items:[],outcome:'blocked'};
  const t=createC6MtlsTransport({enabled:true,environment:'sandbox',origin:approvedAt01.origin,certPem:env.C6_SANDBOX_CERT_PEM,keyPem:env.C6_SANDBOX_KEY_PEM,pixFixtureKey:key,pixVerifyOnly:verifyOnly});

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {fixture,fixturePath,fixtureBody,allowPixFixture} from '../src/c6/sandbox-pix-policy.mjs';
+import {fixture,fixturePath,fixtureBody,allowPixFixture,allowHistoricalPixRead} from '../src/c6/sandbox-pix-policy.mjs';
 import {executeFixture,inspectCharge,runPixFixture,validBrCode} from '../src/c6/sandbox-pix.mjs';
 const key='synthetic@example.invalid',token='fake-token',headers={Authorization:'Bearer '+token};
 const data={txid:fixture.txid,chave:key,valor:{original:'1.00'},calendario:{expiracao:3600},revisao:0,status:'ATIVA',secret:'never-export'};
@@ -8,7 +8,7 @@ const res=(status,d)=>({status,body:Buffer.from(JSON.stringify(d))});
 test('sandbox fixture allowlist restricts path, method, amount and key',async()=>{
  assert.ok(allowPixFixture({method:'GET',path:fixturePath,headers},key));
  const q={method:'PUT',path:fixturePath,headers:{...headers,'Content-Type':'application/json'},body:fixtureBody(key)};
- assert.ok(allowPixFixture(q,key));
+ assert.ok(allowPixFixture(q,key));assert.equal(allowHistoricalPixRead(q,key),false);assert.equal(allowHistoricalPixRead({method:'GET',path:fixturePath,headers},key),true);assert.equal((await runPixFixture({},{verifyOnly:false})).outcome,'historical_fixture_write_retired');
  for(const bad of [{...q,method:'POST'},{...q,method:'PATCH'},{...q,path:fixturePath+'?x=1'},{...q,body:q.body.replace('1.00','2.00')},{...q,body:fixtureBody('other@example.invalid')},{...q,path:'/v2/pix/pix/1/devolucao/2'}])assert.equal(allowPixFixture(bad,key),false);
  assert.equal((await runPixFixture({})).outcome,'blocked');
 });

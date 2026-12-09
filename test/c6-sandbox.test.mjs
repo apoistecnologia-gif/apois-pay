@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {preflight,sanitizeAt01Response,runAt01} from '../src/c6/sandbox-at01.mjs';
 import {createC6MtlsTransport} from '../src/c6/transport.mjs';
 import {approvedAt01} from '../src/c6/sandbox-policy.mjs';
+import {fixturePath,fixtureBody} from '../src/c6/sandbox-pix-policy.mjs';
 import {mkdtempSync,readFileSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -20,6 +21,7 @@ test('par PEM válido, inválido, e segredo nunca exportado',()=>{
  assert.equal(preflight({...env,C6_SANDBOX_KEY_PEM:'bad'}).certificatePair,'invalid_pair');
  const t=createC6MtlsTransport({enabled:true,environment:'sandbox',origin:approvedAt01.origin,certPem:env.C6_SANDBOX_CERT_PEM,keyPem:env.C6_SANDBOX_KEY_PEM});
  try{for(const req of [{method:'GET',path:approvedAt01.path},{method:'POST',path:'/v1/pix'},{method:'POST',path:approvedAt01.path+'?x=1'},{method:'POST',path:approvedAt01.path,headers:{Host:'other.invalid'}},{method:'POST',path:approvedAt01.path,headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'grant_type=other'}])assert.throws(()=>t.request(req));}finally{t.close();}
+ const pixKey='synthetic@example.invalid';const retired=createC6MtlsTransport({enabled:true,environment:'sandbox',origin:approvedAt01.origin,certPem:env.C6_SANDBOX_CERT_PEM,keyPem:env.C6_SANDBOX_KEY_PEM,pixFixtureKey:pixKey,pixVerifyOnly:false});try{assert.throws(()=>retired.request({method:'PUT',path:fixturePath,headers:{Authorization:'Bearer synthetic','Content-Type':'application/json'},body:fixtureBody(pixKey)}),/Somente rotas/);}finally{retired.close();}
  assert.throws(()=>createC6MtlsTransport({enabled:true,environment:'production',origin:'https://baas-api.c6bank.info'}));
  assert.throws(()=>createC6MtlsTransport({enabled:true,environment:'sandbox',origin:'https://example.invalid'}));
  }finally{rmSync(d,{recursive:true,force:true});}
