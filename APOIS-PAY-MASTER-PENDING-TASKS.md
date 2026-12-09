@@ -443,3 +443,7 @@ O proprietário autorizou expressamente instalar Node.js 24 LTS e preparar servi
 - Limite operacional: ChatGPT não possui sessão SSH direta nesta VPS; portanto prepara e valida artefatos via GitHub Actions, e o proprietário executará o instalador fixado por commit na própria VPS. Não declarar instalação concluída até receber prova de node --version, systemctl is-active, listener exclusivamente loopback e /health simulation_only.
 - CI anterior do HEAD e749bd7... ainda deve ser consultada; após os artefatos, exigir CI 4/4 antes de fornecer comando.
 - Repositório permanece público por decisão do proprietário para Actions; branch dev/pay-core-v0.2; PR #1 draft; main d71beeca7263568b597a1d4262c9b6c17207e401 intocada.
+
+
+### 72-A. Revisão do instalador e pin de código
+Artefatos iniciais commit 53c0f2a6655609aa46b8840d3ce43568a8cd3054: script Node24 + SHA256, unit systemd, documentação e teste estático. Revisão detectou asserções documentais que precisavam corresponder à redação portuguesa; corrigidas. APP_COMMIT fixado ao commit 53c0f2... (que contém o código e a unit). Adicionado `bash -n scripts/install-hml-vps.sh` à matriz CI. Nenhuma instalação executada ainda; aguardar CI completa. O instalador gera credenciais aleatórias e não as imprime; o arquivo bootstrap root-only deve ser lido e apagado pelo proprietário após guardar TOTP/token.

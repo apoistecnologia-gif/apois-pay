@@ -22,6 +22,8 @@ jobs:
           node-version: ${{ matrix.node }}
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: npm run check
+      - name: Validate VPS installer shell syntax
+        run: bash -n scripts/install-hml-vps.sh
       - run: npm test
       - name: C6 DOCX result locator unit tests
         run: python3 scripts/test-c6-docx.py

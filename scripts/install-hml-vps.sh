@@ -3,7 +3,7 @@ set -Eeuo pipefail
 umask 077
 
 readonly REPO_URL="https://github.com/apoistecnologia-gif/apois-pay.git"
-readonly APP_COMMIT="e749bd7cc61b24c49e003732e85824631fd74df2"
+readonly APP_COMMIT="53c0f2a6655609aa46b8840d3ce43568a8cd3054"
 readonly APP_DIR="/opt/apois-pay"
 readonly ETC_DIR="/etc/apois-pay"
 readonly STATE_DIR="/var/lib/apois-pay"

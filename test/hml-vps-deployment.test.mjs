@@ -29,7 +29,7 @@ test('installer pins source, verifies official Node 24 checksum and keeps paymen
 });
 test('deployment documentation forbids public route and production activation in this phase',()=>{
  assert.match(docs,/loopback/i);
- assert.match(docs,/webhook.*disabled/i);
+ assert.match(docs,/Não ativar Webhooks Mercado Pago|webhook.*disabled/i);
  assert.match(docs,/Nginx/i);
- assert.match(docs,/não.*produção|no production/i);
+ assert.match(docs,/Produção permanece bloqueada|no production/i);
 });
