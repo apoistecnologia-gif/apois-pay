@@ -35,3 +35,10 @@ test('AT_01 normaliza somente campos seguros; sem token, erros arbitrários ou s
  assert.equal(sanitizeAt01Response(200,Buffer.from('not json')).bankAuthenticated,false);
  assert.equal(sanitizeAt01Response(200,Buffer.from(JSON.stringify({...data,scopes:['pix.read']}))).bankAuthenticated,false);
 });
+
+test('sandbox workflow requires a private repository at event time before requesting the environment',()=>{
+ const workflow=readFileSync(new URL('../.github/workflows/c6-sandbox.yml',import.meta.url),'utf8');
+ assert.match(workflow,/^\s{4}if: github\.event\.repository\.private == true && github\.ref == 'refs\/heads\/dev\/pay-core-v0\.2'$/m);
+ assert.ok(workflow.indexOf('github.event.repository.private')<workflow.indexOf('environment: c6-sandbox'));
+ assert.match(workflow,/paths: \['\.github\/c6-sandbox\.request'\]/);
+});
