@@ -28,3 +28,16 @@ export function readMonthlyNoticeCursor(cursor,window,partnerId=''){
  const v=JSON.parse(decoded.toString('utf8'));if(!Array.isArray(v)||v.length!==4||v[1]!==window.dueFrom||v[2]!==window.leadDays||v[3]!==partnerId||monthlyNoticeCursor(v[0],window,partnerId)!==cursor)throw Error('Consulta alterada ou vencida');
  return v[0];
 }
+
+// Compare hypothetical calendar validity with the staged Motorista rule.
+export function previewDriverValidity(q){
+ if(!q||Object.keys(q).sort().join(',')!=='asOf,paidThrough,profile,receipt,stage')throw Error('Cenário inválido');
+ const {asOf,paidThrough,profile,receipt,stage}=q;
+ function instant(s){if(typeof s!=='string'||!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(s)||!Number.isFinite(Date.parse(s))||new Date(s).toISOString()!==s)throw Error('Instante inválido');return Date.parse(s);}
+ const now=instant(asOf),end=paidThrough===''?null:instant(paidThrough);
+ if(!['ready','not_ready'].includes(profile)||!['hypothetical_valid','missing','divergent'].includes(receipt)||!['offline','online','waiting','active_ride'].includes(stage))throw Error('Cenário inválido');
+ if(receipt==='hypothetical_valid'&&end===null||receipt==='missing'&&end!==null)throw Error('Vigência hipotética incompatível');
+ const reasons=[];if(profile!=='ready')reasons.push('profile_not_ready');if(receipt!=='hypothetical_valid')reasons.push(receipt==='divergent'?'manual_review':'no_verified_receipt');if(end!==null&&end<=now)reasons.push('paid_period_expired');
+ const hypotheticalEligible=reasons.length===0;
+ return {mode:'simulation_only',asOf,paidThrough:paidThrough||null,stage,reasons,hypotheticalEligible,hypotheticalNewOffers:hypotheticalEligible,hypotheticalNewAcceptance:hypotheticalEligible,continueExistingRide:stage==='active_ride',supportAvailable:true,historyAvailable:true,renewalAvailable:true,graceDays:null,policyApproved:false,enforcementEnabled:false,accessGranted:false,blockNewWork:false,interruptActiveWork:false,bankAuthenticated:false};
+}

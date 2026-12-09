@@ -81,6 +81,7 @@ test('C6 API: admin individual only mock, auditor read-only, service denied',asy
  const a=await login(admin),b=await login(auditor);
  const base='/v1/providers/c6bank/';
  assert.equal((await req('/v1/monthly-plans',rides)).status,403);const plans=await (await req('/v1/monthly-plans',b)).json();assert.deepEqual(plans.plans.map(x=>x.monthlyCents),[9990,6990,4990]);assert.equal(plans.controls.accessEnforcementEnabled,false);assert.equal((await req('/v1/monthly-plans',a)).status,200);
+ const validity='/v1/monthly-validity-preview?'+new URLSearchParams({asOf:'2026-12-15T12:00:00.000Z',paidThrough:'2026-12-15T12:00:00.000Z',profile:'ready',receipt:'hypothetical_valid',stage:'active_ride'});assert.equal((await req(validity,rides)).status,403);const vv=await (await req(validity,b)).json();assert.equal(vv.continueExistingRide,true);assert.equal(vv.accessGranted,false);assert.equal(vv.hypotheticalEligible,false);assert.equal((await req(validity+'&profile=ready',a)).status,400);
  assert.equal((await req('/v1/monthly-notice-preview?leadDays=7',rides)).status,403);assert.equal((await req('/v1/monthly-notice-preview',b)).status,400);assert.equal((await req('/v1/monthly-notice-preview?leadDays=31',b)).status,400);assert.equal((await req('/v1/monthly-notice-preview?leadDays=3&leadDays=7',b)).status,400);
  const today=new Date().toISOString().slice(0,10),due={reference:'hml-preview-month',partnerId:'hml-preview-partner',period:today.slice(0,7),dueDate:today,amountCents:1234};
  assert.equal((await req(base+'readiness',rides)).status,403);
