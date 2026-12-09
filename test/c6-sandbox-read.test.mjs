@@ -18,3 +18,5 @@ test('list does not leak card, account, personal or arbitrary fields',()=>{
  const result=sanitizeRead(readCases.find(x=>x.code==='TR_02'),200,Buffer.from(JSON.stringify({transactions:[{card_number:'secret-card',id:'secret-id'}],page:1})));
  assert.equal(result.responseBody.returnedCount,1);assert.ok(!JSON.stringify(result).includes('secret-'));
 });
+
+test('diagnostic shapes expose only allowlisted field names and types, not values',()=>{const c=readCases.find(x=>x.code==='TR_02');const d={data:[{cpf:'private-identifier'}],message:'private-error', 'private-arbitrary-key':'private-value'};for(const status of [200,404,502]){const r=sanitizeRead(c,status,Buffer.from(JSON.stringify(d)));assert.deepEqual(r.responseBody.shape.knownFields,{data:'array',message:'string'});assert.equal(r.responseBody.shape.otherFieldCount,1);assert.equal(r.responseBody.shape.expectedListPresent,false);assert.ok(!JSON.stringify(r).includes('private-'));}});

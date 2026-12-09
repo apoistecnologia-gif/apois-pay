@@ -9,8 +9,9 @@ const products=new Set(['C6PAY_LINK','C6PAY_CHECKOUT','C6PAY']);
 const plans=new Set(['D1','D14','D31','D0','D2','D30']);
 const moneyKeys=['total_fee_percentage','total_fee_amount','net_amount','gross_amount','installment_gross_amount','installment_net_amount','total_fee_amount_to_be_charged','total_fee_percentage_to_be_charged'];
 function amounts(x){if(!obj(x)||!moneyKeys.slice(0,4).every(k=>num(x[k])))throw Error('schema');return Object.fromEntries(moneyKeys.filter(k=>num(x[k])).map(k=>[k,x[k]]));}
+export function describeReadShape(c,body){try{if(!Buffer.isBuffer(body)||body.length>1048576)return {format:'unconfirmed'};const d=JSON.parse(body.toString('utf8'));if(!obj(d))return {format:Array.isArray(d)?'array':'other'};const keys=['receivables','transactions','items','data','content','results','recs','cobsr','loc','pix','entries','lotes','cobs','page','pagination','error','errors','message','status','type','title','detail'];const shape=Object.fromEntries(keys.filter(k=>Object.hasOwn(d,k)).map(k=>[k,Array.isArray(d[k])?'array':d[k]===null?'null':typeof d[k]]));return {format:'object',knownFields:shape,otherFieldCount:Object.keys(d).filter(k=>!keys.includes(k)).length,expectedListPresent:typeof c.key==='string'&&Array.isArray(d[c.key])};}catch{return {format:'unconfirmed'};}}
 export function sanitizeRead(c,status,body){
- if(status!==200)return {status:'http_error',httpStatus:status,responseBody:{errorBody:'[REDACTED]'}};
+ if(status!==200)return {status:'http_error',httpStatus:status,responseBody:{errorBody:'[REDACTED]',shape:describeReadShape(c,body)}};
  try{
  const d=JSON.parse(body.toString('utf8'));if(!obj(d))throw Error('schema');let output;
  if(c.kind==='fees'){
@@ -39,7 +40,7 @@ export function sanitizeRead(c,status,body){
   for(const k of ['page','last_page','last-page','items'])if(Number.isSafeInteger(d[k])&&d[k]>=0)output[k]=d[k];
  }
  return {status:'response_validated',httpStatus:status,responseBody:output};
- }catch{return {status:'response_schema_unconfirmed',httpStatus:status,responseBody:{body:'[REDACTED]'}};}
+ }catch{return {status:'response_schema_unconfirmed',httpStatus:status,responseBody:{body:'[REDACTED]',shape:describeReadShape(c,body)}};}
 }
 export async function runReadBatch(env){
  const check=preflight(env);if(!check.ready)return {mode:'sandbox_read_batch',auth:check,items:[]};
