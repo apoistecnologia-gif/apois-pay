@@ -289,3 +289,19 @@ test('PG webhook quarantine: concurrent deliveries, coalescing, reopen and appen
   }finally{client.release();await pool.end();}
  }finally{if(s)await s.close();}
 });
+
+test('PG lookup journal: exclusive concurrent claim, newer delivery and persistent result',{skip:!enabled},async()=>{
+ const {createHmac}=await import('node:crypto');const {mpLookupResourceKey}=await import('../src/mercadopago-webhook-inbox.mjs');
+ const config={password:process.env.APOIS_PAY_HML_APP_PASSWORD};let s=await openPostgresStore(config);
+ const scope={environment:'hml',confirmTestWebhook:true,secret:'fixture-pg-journal-secret-not-real',applicationId:'30001',sellerId:'30002'},orderId='ORDPGJOURNALTEST1',resourceKey=mpLookupResourceKey({...scope,orderId});
+ function event(rid){const ts=String(Date.now()),sig=createHmac('sha256',scope.secret).update('id:'+orderId+';request-id:'+rid+';ts:'+ts+';').digest('hex');return {method:'POST',url:'/webhooks/mercadopago/orders/test?data.id='+orderId+'&type=order',rawHeaders:['x-signature','ts='+ts+',v1='+sig,'x-request-id',rid],body:JSON.stringify({type:'order',api_version:'v1',action:'order.processed',live_mode:false,application_id:scope.applicationId,user_id:scope.sellerId,data:{id:orderId}})};}
+ try{
+  await s.quarantineMercadoPagoWebhook(scope,event('journal-one'));
+  const rs=await Promise.all(Array.from({length:8},()=>s.claimMercadoPagoLookup(resourceKey)));assert.equal(rs.filter(r=>r.claimed).length,1);assert.equal(rs.filter(r=>r.assessment==='lease_active').length,7);const a=rs.find(r=>r.claimed);
+  await s.quarantineMercadoPagoWebhook(scope,event('journal-two'));
+  const p={resourceKey,token:a.token,outcome:'inspection_recorded'},cs=await Promise.all([s.completeMercadoPagoLookup(p),s.completeMercadoPagoLookup(p)]);assert.equal(cs.filter(r=>r.replayed===false).length,1);assert.equal(cs.find(r=>!r.replayed).newerDeliveries,true);
+  const b=await s.claimMercadoPagoLookup(resourceKey);assert.equal(b.generation,2);assert.equal((await s.completeMercadoPagoLookup(p)).assessment,'claim_stale');
+  assert.equal((await s.completeMercadoPagoLookup({resourceKey,token:b.token,outcome:'inspection_recorded'})).accessGranted,false);
+  await s.close();s=null;s=await openPostgresStore(config);assert.equal((await s.claimMercadoPagoLookup(resourceKey)).assessment,'inspection_current');
+ }finally{if(s)await s.close();}
+});

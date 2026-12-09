@@ -1,3 +1,4 @@
+import {lookupKey,lookupCompletion,lookupDecision,lookupJournalResult} from './mercadopago-lookup-journal.mjs';
 import {prepareWebhookSignal,webhookInboxResult} from './mercadopago-webhook-inbox.mjs';
 import {monthlyReservationInput,monthlyReservationView,assertReservationMatch,monthlyFixtureBindingInput,assertFixtureReservation,monthlyFixtureBindingView,assertFixtureBindingMatch} from './monthly-pix-reservation.mjs';
 import {DatabaseSync} from 'node:sqlite';
@@ -99,6 +100,24 @@ CREATE TRIGGER IF NOT EXISTS mp_hml_resource_no_replace BEFORE INSERT ON mp_hml_
 CREATE TRIGGER IF NOT EXISTS mp_hml_delivery_no_update BEFORE UPDATE ON mp_hml_webhook_deliveries BEGIN SELECT RAISE(ABORT,'webhook delivery immutable'); END;
 CREATE TRIGGER IF NOT EXISTS mp_hml_delivery_no_delete BEFORE DELETE ON mp_hml_webhook_deliveries BEGIN SELECT RAISE(ABORT,'webhook delivery immutable'); END;
 CREATE TRIGGER IF NOT EXISTS mp_hml_delivery_no_replace BEFORE INSERT ON mp_hml_webhook_deliveries WHEN EXISTS(SELECT 1 FROM mp_hml_webhook_deliveries WHERE delivery_key=NEW.delivery_key) BEGIN SELECT RAISE(ABORT,'webhook delivery immutable'); END;`);
+  db.exec(`CREATE TABLE IF NOT EXISTS mp_hml_lookup_claims(
+ resource_key TEXT NOT NULL REFERENCES mp_hml_webhook_resources(resource_key),
+ attempt_no INTEGER NOT NULL CHECK(attempt_no>0),
+ token TEXT NOT NULL UNIQUE,
+ generation INTEGER NOT NULL CHECK(generation>0),
+ claimed_ms INTEGER NOT NULL CHECK(claimed_ms>=0),
+ expires_ms INTEGER NOT NULL CHECK(expires_ms=claimed_ms+30000),
+ PRIMARY KEY(resource_key,attempt_no));
+CREATE TABLE IF NOT EXISTS mp_hml_lookup_results(
+ token TEXT PRIMARY KEY NOT NULL REFERENCES mp_hml_lookup_claims(token),
+ outcome TEXT NOT NULL CHECK(outcome IN('inspection_recorded','manual_review','retry_required')),
+ completed_ms INTEGER NOT NULL CHECK(completed_ms>=0));
+CREATE TRIGGER IF NOT EXISTS mp_lookup_claim_guard BEFORE INSERT ON mp_hml_lookup_claims WHEN NEW.generation<>(SELECT count(*) FROM mp_hml_webhook_deliveries WHERE resource_key=NEW.resource_key) OR NEW.attempt_no<>(SELECT coalesce(max(attempt_no),0)+1 FROM mp_hml_lookup_claims WHERE resource_key=NEW.resource_key) OR EXISTS(SELECT 1 FROM mp_hml_lookup_claims WHERE token=NEW.token) BEGIN SELECT RAISE(ABORT,'lookup claim conflict'); END;
+CREATE TRIGGER IF NOT EXISTS mp_lookup_result_guard BEFORE INSERT ON mp_hml_lookup_results WHEN NOT EXISTS(SELECT 1 FROM mp_hml_lookup_claims c WHERE c.token=NEW.token AND NEW.completed_ms>=c.claimed_ms AND NEW.completed_ms<c.expires_ms AND c.attempt_no=(SELECT max(attempt_no) FROM mp_hml_lookup_claims WHERE resource_key=c.resource_key)) OR EXISTS(SELECT 1 FROM mp_hml_lookup_results WHERE token=NEW.token) BEGIN SELECT RAISE(ABORT,'lookup result conflict'); END;
+CREATE TRIGGER IF NOT EXISTS mp_lookup_claim_no_update BEFORE UPDATE ON mp_hml_lookup_claims BEGIN SELECT RAISE(ABORT,'lookup claim immutable'); END;
+CREATE TRIGGER IF NOT EXISTS mp_lookup_claim_no_delete BEFORE DELETE ON mp_hml_lookup_claims BEGIN SELECT RAISE(ABORT,'lookup claim immutable'); END;
+CREATE TRIGGER IF NOT EXISTS mp_lookup_result_no_update BEFORE UPDATE ON mp_hml_lookup_results BEGIN SELECT RAISE(ABORT,'lookup result immutable'); END;
+CREATE TRIGGER IF NOT EXISTS mp_lookup_result_no_delete BEFORE DELETE ON mp_hml_lookup_results BEGIN SELECT RAISE(ABORT,'lookup result immutable'); END;`);
   const now=()=>new Date().toISOString();
   const tx=fn=>{db.exec('BEGIN IMMEDIATE');try{const value=fn();db.exec('COMMIT');return value;}catch(e){db.exec('ROLLBACK');throw e;}};
   const audit=(action,target)=>db.prepare('INSERT INTO audit(action,target,created_at,actor) VALUES(?,?,?,?)').run(action,target,now(),currentActor());
@@ -132,6 +151,23 @@ CREATE TRIGGER IF NOT EXISTS mp_hml_delivery_no_replace BEFORE INSERT ON mp_hml_
     },
     listC6Attempts(after=0){cursorInput(after);return db.prepare('SELECT * FROM c6_mock_attempts WHERE seq>? ORDER BY seq LIMIT 100').all(after).map(attemptView);},
     c6AttemptSummary(){return Object.fromEntries(db.prepare('SELECT status,count(*) AS n FROM c6_mock_attempts GROUP BY status').all().map(r=>[r.status,r.n]));},
+    claimMercadoPagoLookup(resourceKey){lookupKey(resourceKey);return tx(()=>{
+      const generation=db.prepare('SELECT count(*) n FROM mp_hml_webhook_deliveries WHERE resource_key=?').get(resourceKey).n;
+      if(!generation)return lookupJournalResult('resource_missing');
+      const last=db.prepare('SELECT c.*,r.outcome,r.completed_ms FROM mp_hml_lookup_claims c LEFT JOIN mp_hml_lookup_results r USING(token) WHERE c.resource_key=? ORDER BY c.attempt_no DESC LIMIT 1').get(resourceKey),at=Date.now(),d=lookupDecision(generation,last,at);
+      if(d.assessment!=='claim_available')return lookupJournalResult(d.assessment);
+      const token=randomUUID();db.prepare('INSERT INTO mp_hml_lookup_claims VALUES(?,?,?,?,?,?)').run(resourceKey,d.attemptNo,token,generation,at,d.expiresMs);audit('monthly.mp_lookup_claimed',resourceKey);
+      return lookupJournalResult('claimed',{claimed:true,token,generation,expiresMs:d.expiresMs});
+    });},
+    completeMercadoPagoLookup(input){const p=lookupCompletion(input);return tx(()=>{
+      const last=db.prepare('SELECT c.*,r.outcome,r.completed_ms FROM mp_hml_lookup_claims c LEFT JOIN mp_hml_lookup_results r USING(token) WHERE c.resource_key=? ORDER BY c.attempt_no DESC LIMIT 1').get(p.resourceKey);
+      if(!last||last.token!==p.token)return lookupJournalResult('claim_stale');
+      if(last.outcome){if(last.outcome!==p.outcome)throw new Conflict('Resultado HML conflitante');return lookupJournalResult('completion_replayed',{completionStored:true,replayed:true});}
+      const at=Date.now();if(at<last.claimed_ms||at>=last.expires_ms)return lookupJournalResult('claim_expired');
+      db.prepare('INSERT INTO mp_hml_lookup_results VALUES(?,?,?)').run(p.token,p.outcome,at);audit('monthly.mp_lookup_recorded',p.resourceKey);
+      const generation=db.prepare('SELECT count(*) n FROM mp_hml_webhook_deliveries WHERE resource_key=?').get(p.resourceKey).n;
+      return lookupJournalResult('completion_recorded',{completionStored:true,replayed:false,newerDeliveries:generation>last.generation});
+    });},
     quarantineMercadoPagoWebhook(config,request){const p=prepareWebhookSignal(config,request);if(!p.accepted)return webhookInboxResult(p.assessment);return tx(()=>{
       const old=db.prepare('SELECT resource_key FROM mp_hml_webhook_deliveries WHERE delivery_key=?').get(p.deliveryKey);
       if(old){if(old.resource_key!==p.resourceKey)throw new Conflict('Entrega HML conflitante');return webhookInboxResult('duplicate_delivery',{notificationStored:true,lookupPending:true,replayed:true});}

@@ -1,3 +1,4 @@
+import {lookupKey,lookupCompletion,lookupDecision,lookupJournalResult} from './mercadopago-lookup-journal.mjs';
 import {prepareWebhookSignal,webhookInboxResult} from './mercadopago-webhook-inbox.mjs';
 import {monthlyReservationInput,monthlyReservationView,assertReservationMatch,monthlyFixtureBindingInput,assertFixtureReservation,monthlyFixtureBindingView,assertFixtureBindingMatch} from './monthly-pix-reservation.mjs';
 // PostgreSQL exclusivamente local e descartável. Nenhuma conexão de produção.
@@ -74,7 +75,7 @@ export async function openPostgresStore({password,port=55432,requireFinancialPro
     const last=await row(c,'SELECT * FROM review_actions WHERE operation_id=$1 ORDER BY seq DESC LIMIT 1',[r.id]);
     return reviewView(await serialize(c,r),stateOut(r),Number(counts.bad)>0,Number(counts.matched)>0,reviewOut(last));
   }
-  try{await tx(async c=>{await c.query('SELECT id FROM operations LIMIT 0');await c.query('SELECT adjustment_id FROM simulated_adjustments LIMIT 0');await c.query('SELECT id FROM tariff_profiles LIMIT 0');await c.query('SELECT recipient_id FROM recipient_finance_profiles LIMIT 0');await c.query('SELECT seq FROM review_actions LIMIT 0');await c.query('SELECT operator_id FROM operator_totp_steps LIMIT 0');await c.query('SELECT actor FROM audit LIMIT 0');await c.query('SELECT seq FROM c6_mock_attempts LIMIT 0');await c.query('SELECT reference FROM c6_subscriptions LIMIT 0');await c.query('SELECT seq FROM c6_subscription_events LIMIT 0');await c.query('SELECT reference FROM c6_subscription_renewals LIMIT 0');await c.query('SELECT reference FROM monthly_pix_reservations LIMIT 0');await c.query('SELECT reference FROM monthly_pix_fixture_bindings LIMIT 0');await c.query('SELECT resource_key FROM mp_hml_webhook_resources LIMIT 0');await c.query('SELECT delivery_key FROM mp_hml_webhook_deliveries LIMIT 0');});}catch(e){await pool.end();throw e;}
+  try{await tx(async c=>{await c.query('SELECT id FROM operations LIMIT 0');await c.query('SELECT adjustment_id FROM simulated_adjustments LIMIT 0');await c.query('SELECT id FROM tariff_profiles LIMIT 0');await c.query('SELECT recipient_id FROM recipient_finance_profiles LIMIT 0');await c.query('SELECT seq FROM review_actions LIMIT 0');await c.query('SELECT operator_id FROM operator_totp_steps LIMIT 0');await c.query('SELECT actor FROM audit LIMIT 0');await c.query('SELECT seq FROM c6_mock_attempts LIMIT 0');await c.query('SELECT reference FROM c6_subscriptions LIMIT 0');await c.query('SELECT seq FROM c6_subscription_events LIMIT 0');await c.query('SELECT reference FROM c6_subscription_renewals LIMIT 0');await c.query('SELECT reference FROM monthly_pix_reservations LIMIT 0');await c.query('SELECT reference FROM monthly_pix_fixture_bindings LIMIT 0');await c.query('SELECT resource_key FROM mp_hml_webhook_resources LIMIT 0');await c.query('SELECT delivery_key FROM mp_hml_webhook_deliveries LIMIT 0');await c.query('SELECT resource_key FROM mp_hml_lookup_claims LIMIT 0');await c.query('SELECT token FROM mp_hml_lookup_results LIMIT 0');});}catch(e){await pool.end();throw e;}
   const reserved=(c,id)=>row(c,'SELECT s.*,m.provider,m.obligation_key,m.snapshot_hash,m.external_reference FROM c6_subscriptions s JOIN monthly_pix_reservations m USING(reference) WHERE s.reference=$1',[id]);
   const sub=async(c,id,locked=false)=>{if(await reserved(c,id))throw new Conflict('Reserva multibanco fora do diário C6');const r=await row(c,'SELECT * FROM c6_subscriptions WHERE reference=$1'+(locked?' FOR UPDATE':''),[id]);if(!r)throw new Missing('Mensalidade fictícia não encontrada');return r;};
   const events=async(c,id)=>(await c.query('SELECT * FROM c6_subscription_events WHERE reference=$1 ORDER BY seq',[id])).rows;
@@ -104,6 +105,24 @@ export async function openPostgresStore({password,port=55432,requireFinancialPro
     },
     listC6Attempts(after=0){cursorInput(after);return tx(async c=>(await c.query('SELECT * FROM c6_mock_attempts WHERE seq>$1 ORDER BY seq LIMIT 100',[after])).rows.map(attemptView),{snapshot:true});},
     c6AttemptSummary(){return tx(async c=>Object.fromEntries((await c.query('SELECT status,count(*) AS n FROM c6_mock_attempts GROUP BY status')).rows.map(r=>[r.status,Number(r.n)])),{snapshot:true});},
+    claimMercadoPagoLookup(resourceKey){lookupKey(resourceKey);return tx(async c=>{
+      await lock(c,'mp-webhook-resource:'+resourceKey);
+      const generation=Number((await row(c,'SELECT count(*) n FROM mp_hml_webhook_deliveries WHERE resource_key=$1',[resourceKey])).n);if(!generation)return lookupJournalResult('resource_missing');
+      const last=await row(c,'SELECT c.*,r.outcome,r.completed_ms FROM mp_hml_lookup_claims c LEFT JOIN mp_hml_lookup_results r USING(token) WHERE c.resource_key=$1 ORDER BY c.attempt_no DESC LIMIT 1',[resourceKey]),at=Date.now(),d=lookupDecision(generation,last,at);
+      if(d.assessment!=='claim_available')return lookupJournalResult(d.assessment);
+      const token=randomUUID();await c.query('INSERT INTO mp_hml_lookup_claims VALUES($1,$2,$3,$4,$5,$6)',[resourceKey,d.attemptNo,token,generation,at,d.expiresMs]);await audit(c,'monthly.mp_lookup_claimed',resourceKey);
+      return lookupJournalResult('claimed',{claimed:true,token,generation,expiresMs:d.expiresMs});
+    });},
+    completeMercadoPagoLookup(input){const p=lookupCompletion(input);return tx(async c=>{
+      await lock(c,'mp-webhook-resource:'+p.resourceKey);
+      const last=await row(c,'SELECT c.*,r.outcome,r.completed_ms FROM mp_hml_lookup_claims c LEFT JOIN mp_hml_lookup_results r USING(token) WHERE c.resource_key=$1 ORDER BY c.attempt_no DESC LIMIT 1',[p.resourceKey]);
+      if(!last||last.token!==p.token)return lookupJournalResult('claim_stale');
+      if(last.outcome){if(last.outcome!==p.outcome)throw new Conflict('Resultado HML conflitante');return lookupJournalResult('completion_replayed',{completionStored:true,replayed:true});}
+      const at=Date.now();if(at<Number(last.claimed_ms)||at>=Number(last.expires_ms))return lookupJournalResult('claim_expired');
+      await c.query('INSERT INTO mp_hml_lookup_results VALUES($1,$2,$3)',[p.token,p.outcome,at]);await audit(c,'monthly.mp_lookup_recorded',p.resourceKey);
+      const generation=Number((await row(c,'SELECT count(*) n FROM mp_hml_webhook_deliveries WHERE resource_key=$1',[p.resourceKey])).n);
+      return lookupJournalResult('completion_recorded',{completionStored:true,replayed:false,newerDeliveries:generation>Number(last.generation)});
+    });},
     quarantineMercadoPagoWebhook(config,request){const p=prepareWebhookSignal(config,request);if(!p.accepted)return Promise.resolve(webhookInboxResult(p.assessment));return tx(async c=>{
       await lock(c,'mp-webhook-resource:'+p.resourceKey);
       const old=await row(c,'SELECT resource_key FROM mp_hml_webhook_deliveries WHERE delivery_key=$1',[p.deliveryKey]);

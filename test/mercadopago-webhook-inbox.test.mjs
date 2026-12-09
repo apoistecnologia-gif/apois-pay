@@ -33,3 +33,28 @@ test('SQLite: verified quarantine only, atomic audit rollback, delivery deduplic
   db.close();db=null;s.close();s=null;s=openStore(path);assert.equal(s.quarantineMercadoPagoWebhook(config,a).replayed,true);assert.equal(s.quarantineMercadoPagoWebhook(config,event('fixture-delivery-three')).coalesced,true);
  }finally{if(db)db.close();if(s)s.close();rmSync(dir,{recursive:true,force:true});}
 });
+
+test('SQLite: claim journal serializes inspection, preserves newer deliveries, fences stale completion and persists',async()=>{
+ const {mpLookupResourceKey}=await import('../src/mercadopago-webhook-inbox.mjs');
+ const {lookupDecision}=await import('../src/mercadopago-lookup-journal.mjs');
+ const dir=mkdtempSync(join(tmpdir(),'apois-lookup-'));const path=join(dir,'hml.sqlite');let s=openStore(path),db;
+ try{
+  const resourceKey=mpLookupResourceKey({...config,orderId:'ORDINBOXTEST1'});
+  assert.equal(s.claimMercadoPagoLookup(resourceKey).assessment,'resource_missing');
+  s.quarantineMercadoPagoWebhook(config,event());
+  const a=s.claimMercadoPagoLookup(resourceKey);assert.equal(a.generation,1);assert.equal(a.claimed,true);assert.equal(s.claimMercadoPagoLookup(resourceKey).assessment,'lease_active');
+  s.quarantineMercadoPagoWebhook(config,event('lookup-second'));
+  const p={resourceKey,token:a.token,outcome:'inspection_recorded'};
+  assert.equal(s.completeMercadoPagoLookup(p).newerDeliveries,true);assert.equal(s.completeMercadoPagoLookup(p).replayed,true);
+  const b=s.claimMercadoPagoLookup(resourceKey);assert.equal(b.generation,2);assert.equal(s.completeMercadoPagoLookup(p).assessment,'claim_stale');
+  assert.throws(()=>s.completeMercadoPagoLookup({...p,token:b.token,outcome:'settled'}));
+  assert.equal(s.completeMercadoPagoLookup({resourceKey,token:b.token,outcome:'inspection_recorded'}).settled,false);
+  s.close();s=null;s=openStore(path);assert.equal(s.claimMercadoPagoLookup(resourceKey).assessment,'inspection_current');
+  s.quarantineMercadoPagoWebhook(config,event('lookup-third'));const c=s.claimMercadoPagoLookup(resourceKey);assert.equal(c.generation,3);
+  assert.equal(s.completeMercadoPagoLookup({resourceKey,token:c.token,outcome:'manual_review'}).completionStored,true);
+  s.quarantineMercadoPagoWebhook(config,event('lookup-fourth'));assert.equal(s.claimMercadoPagoLookup(resourceKey).assessment,'manual_review');
+  const old={attempt_no:1,generation:1,expires_ms:31000};assert.equal(lookupDecision(1,old,31000).attemptNo,2);assert.equal(lookupDecision(2,old,30999).assessment,'lease_active');
+  assert.equal(lookupDecision(1,{...old,outcome:'retry_required',completed_ms:2000},31999).assessment,'retry_cooldown');
+  db=new DatabaseSync(path);for(const table of ['mp_hml_lookup_claims','mp_hml_lookup_results']){assert.throws(()=>db.exec('DELETE FROM '+table));assert.throws(()=>db.exec('INSERT OR REPLACE INTO '+table+' SELECT * FROM '+table));}
+ }finally{if(db)db.close();if(s)s.close();rmSync(dir,{recursive:true,force:true});}
+});
