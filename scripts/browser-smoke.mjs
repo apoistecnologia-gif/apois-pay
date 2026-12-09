@@ -68,7 +68,7 @@ try{
   assert.ok(await evaluate("document.getElementById('monitorKinds').innerText.includes('12,34')"));
   assert.ok(await evaluate("document.getElementById('recipientRows').innerText.includes('Aprovado')&&document.getElementById('reviewRows').children.length===1&&document.getElementById('reviewActionHeading').hidden&&document.getElementById('recipientActionHeading').hidden&&!document.getElementById('exportConsolidated').disabled"));
   assert.ok(await evaluate("document.documentElement.scrollWidth<=innerWidth"));
-  assert.ok(await evaluate("document.getElementById('c6Modules').children.length===8&&document.getElementById('c6Controls').hidden&&document.getElementById('c6Metrics').innerText.includes('64')"));
+  assert.ok(await evaluate("document.getElementById('c6Modules').children.length===8&&document.getElementById('c6Controls').hidden&&document.getElementById('c6Metrics').innerText.includes('64')&&document.getElementById('c6Metrics').innerText.includes('Casos sandbox históricos')&&document.getElementById('c6Metrics').innerText.includes('14')&&document.getElementById('c6Notes').textContent.includes('Pix Automático: etapa posterior')"));
   assert.ok(await evaluate("document.getElementById('c6History').children.length===0&&document.getElementById('c6Subscriptions').children.length===1"));
   assert.ok(await evaluate("document.getElementById('subscriptionManage').hidden&&document.querySelectorAll('#volumeChart progress').length===3"));
   assert.ok(await evaluate("document.getElementById('monthlyPlanCards').children.length===3&&document.getElementById('monthlyPlanCards').textContent.includes('99,90')&&document.getElementById('monthlyPlanNotes').textContent.includes('desativadas')"));
