@@ -144,17 +144,38 @@ systemd-analyze verify "$UNIT_FILE"
 systemctl daemon-reload
 
 printf '\n[7/8] Habilitando somente o serviço local APOIS PAY...\n'
-systemctl enable --now apois-pay-hml.service
-systemctl is-active --quiet apois-pay-hml.service || {
+systemctl enable apois-pay-hml.service
+systemctl start apois-pay-hml.service
+
+# Type=simple becomes active before Node finishes loading modules and binding its socket.
+# Wait for the exact loopback listener instead of racing it immediately after systemctl start.
+LISTENER=""
+for attempt in $(seq 1 20); do
+  if ! systemctl is-active --quiet apois-pay-hml.service; then
+    break
+  fi
+  LISTENER="$(ss -lntH | awk '$4 ~ /:3215$/ {print $4}' | sort -u)"
+  if [[ "$LISTENER" == "127.0.0.1:3215" ]]; then
+    break
+  fi
+  if [[ -n "$LISTENER" ]]; then
+    systemctl stop apois-pay-hml.service || true
+    die "Listener inesperado na porta 3215 ($LISTENER); serviço parado por segurança."
+  fi
+  sleep 1
+done
+
+if ! systemctl is-active --quiet apois-pay-hml.service; then
   systemctl status apois-pay-hml.service --no-pager || true
   journalctl -u apois-pay-hml.service -n 35 --no-pager || true
-  die "O serviço não iniciou; Nginx e cartografia não foram alterados."
-}
-LISTENER="$(ss -lntH | awk '$4 ~ /:3215$/ {print $4}')"
-[[ "$LISTENER" == "127.0.0.1:3215" ]] || {
+  die "O serviço não permaneceu ativo; Nginx e cartografia não foram alterados."
+fi
+if [[ "$LISTENER" != "127.0.0.1:3215" ]]; then
   systemctl stop apois-pay-hml.service || true
-  die "Listener não está exclusivamente em 127.0.0.1:3215; serviço parado por segurança."
-}
+  journalctl -u apois-pay-hml.service -n 35 --no-pager || true
+  die "Listener loopback não ficou pronto em 20 segundos; serviço parado por segurança."
+fi
+
 HEALTH=""
 for attempt in $(seq 1 20); do
   HEALTH="$(curl --fail --silent --show-error --noproxy '*' --max-time 3 http://127.0.0.1:3215/health 2>/dev/null || true)"

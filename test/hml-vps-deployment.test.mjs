@@ -27,6 +27,17 @@ test('installer pins source, verifies official Node 24 checksum and keeps paymen
  assert.match(installer,/ADMIN_TOTP_SECRET_BASE32/);
  assert.doesNotMatch(installer,/systemctl\s+(?:restart|reload)\s+nginx|ufw\s|iptables\s|APOIS_PAY_MERCADOPAGO_TEST_WEBHOOK_ENABLED=true/);
 });
+test('installer waits for the exact loopback listener before proceeding',()=>{
+ const start=installer.indexOf('systemctl start apois-pay-hml.service');
+ const end=installer.indexOf('HEALTH=""',start);
+ assert.ok(start>=0&&end>start);
+ const readiness=installer.slice(start,end);
+ assert.match(readiness,/for attempt in \$\(seq 1 20\); do/);
+ assert.match(readiness,/ss -lntH/);
+ assert.match(readiness,/systemctl is-active --quiet apois-pay-hml\.service/);
+ assert.match(readiness,/127\.0\.0\.1:3215/);
+ assert.ok(readiness.indexOf('for attempt')<readiness.indexOf('Listener loopback não ficou pronto'));
+});
 test('deployment documentation forbids public route and production activation in this phase',()=>{
  assert.match(docs,/127\.0\.0\.1:3215/);
  assert.match(docs,/Não ativar Webhooks Mercado Pago|webhook.*disabled/i);
