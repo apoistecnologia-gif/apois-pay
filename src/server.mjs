@@ -194,10 +194,10 @@ export function makeServer({store,token,tokens,webhookKey,reportKey,adjustmentKe
       }
       if(m==='GET'&&p==='/v1/providers/c6bank/history')return ['admin','auditor'].includes(role)?send(res,200,{items:await store.listC6Attempts(Number(url.searchParams.get('after')??0)),mode:'simulation_only'}):denied(res);
       if(m==='GET'&&p==='/v1/providers/c6bank/subscriptions')return ['admin','auditor'].includes(role)?send(res,200,{items:await store.listC6Subscriptions(url.searchParams.get('after')??''),mode:'simulation_only'}):denied(res);
-      if(m==='POST'&&['/v1/providers/c6bank/subscriptions','/v1/providers/c6bank/subscriptions/consent','/v1/providers/c6bank/subscriptions/receipt'].includes(p)){
+      if(m==='POST'&&['/v1/providers/c6bank/subscriptions','/v1/providers/c6bank/subscriptions/consent','/v1/providers/c6bank/subscriptions/receipt','/v1/providers/c6bank/subscriptions/renew'].includes(p)){
         if(role!=='admin'||!operator)return denied(res);
         const input=await body(req);
-        const result=await (p.endsWith('/consent')?store.recordC6Consent(input):p.endsWith('/receipt')?store.recordC6Receipt(input):store.registerC6Subscription(input));
+        const result=await (p.endsWith('/consent')?store.recordC6Consent(input):p.endsWith('/receipt')?store.recordC6Receipt(input):p.endsWith('/renew')?store.renewC6Subscription(input):store.registerC6Subscription(input));
         return send(res,result.replayed?200:201,result);
       }
       if(m==='GET'&&p==='/v1/providers/readiness')return ['admin','auditor'].includes(role)?send(res,200,{items:providerReadiness(),mode:'simulation_only'}):denied(res);

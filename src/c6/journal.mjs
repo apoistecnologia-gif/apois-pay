@@ -27,15 +27,24 @@ export function subscriptionInput(input){
  if(typeof period!=='string'||! /^\d{4}-(0[1-9]|1[0-2])$/.test(period)||typeof dueDate!=='string'||! /^\d{4}-\d{2}-\d{2}$/.test(dueDate)||dueDate.slice(0,7)!==period||!Number.isFinite(Date.parse(dueDate))||new Date(dueDate).toISOString().slice(0,10)!==dueDate||!Number.isSafeInteger(amountCents)||amountCents<1||amountCents>100000000)fail('Mensalidade inválida');
  return {reference,partnerId,period,amountCents,dueDate};
 }
+export function renewalInput(input){
+ exact(input,['previousReference','reference','partnerId','period','amountCents','dueDate']);
+ const {previousReference,...next}=input;localId(previousReference);const p=subscriptionInput(next);
+ if(previousReference===p.reference)fail('Referência nova obrigatória');return {previousReference,...p};
+}
+export function assertRenewal(previous,p,Conflict){const [y,m]=previous.period.split('-').map(Number),next=(m===12?String(y+1).padStart(4,'0')+'-01':String(y).padStart(4,'0')+'-'+String(m+1).padStart(2,'0'));if(previous.partner_id!==p.partnerId||next!==p.period)throw new Conflict('Renovação deve corresponder ao mesmo parceiro e mês seguinte');}
 export function consentInput(input){exact(input,['eventId','reference','consent']);localId(input.eventId);localId(input.reference);if(!['granted','revoked'].includes(input.consent))fail('Consentimento fictício inválido');return {...input};}
 export function receiptInput(input){exact(input,['eventId','reference','e2eId','amountCents']);localId(input.eventId);localId(input.reference);localId(input.e2eId);if(!Number.isSafeInteger(input.amountCents)||input.amountCents<1||input.amountCents>100000000)fail('Valor fictício inválido');return {...input};}
 export function subscriptionView(r,events,today=new Date().toISOString().slice(0,10)){
- let consent='pending';const receipts=[];let afterRevocation=false,receiptWithoutConsent=false;
+ let consent='pending';const receipts=[];let afterRevocation=false,receiptWithoutConsent=false,matchedBeforeRevocation=0,wrongAmount=0;
  for(const e of events){if(e.event_type==='consent'){consent=e.consent;if(consent==='revoked')afterRevocation=true;}
- else if(e.event_type==='receipt'){if(consent!=='granted'||afterRevocation)receiptWithoutConsent=true;receipts.push({mode:'simulated',reference:r.reference,amountCents:Number(e.amount_cents),currency:'BRL',e2eId:e.e2e_id});}}
+ else if(e.event_type==='receipt'){if(consent!=='granted'||afterRevocation)receiptWithoutConsent=true;else if(Number(e.amount_cents)===Number(r.amount_cents))matchedBeforeRevocation++;if(Number(e.amount_cents)!==Number(r.amount_cents))wrongAmount++;receipts.push({mode:'simulated',reference:r.reference,amountCents:Number(e.amount_cents),currency:'BRL',e2eId:e.e2e_id});}}
  const p=projectSyntheticSubscription({kind:'subscription',reference:r.reference,amountCents:Number(r.amount_cents),consent,receipts});
  const review=p.review||receiptWithoutConsent;
- return {...p,review,status:review?'manual_review':p.status,partnerId:r.partner_id,period:r.period,amountCents:Number(r.amount_cents),dueDate:String(r.due_date).slice(0,10),overdue:!review&&p.matched===0&&String(r.due_date).slice(0,10)<today,events:events.length,bankAuthenticated:false};
+ const reconciliation=wrongAmount||receiptWithoutConsent||receipts.length>1?'review_required':matchedBeforeRevocation===1?'matched_simulated':'no_receipt';
+ const periodRelation=r.period===today.slice(0,7)?'current':r.period<today.slice(0,7)?'past':'future';
+ const accessPreview={mode:'simulation_only',periodRelation,assessment:reconciliation==='review_required'?'review_required':periodRelation!=='current'?'outside_current_period':reconciliation==='matched_simulated'?'payment_observed_simulated':'awaiting_evidence',commercialPolicyApproved:false,enforcementEnabled:false,blockNewWork:false,interruptActiveWork:false,supportAvailable:true};
+ return {...p,reconciliation,accessPreview,renewalConsentRequired:true,automaticDebitAllowed:false,review,status:review?'manual_review':p.status,partnerId:r.partner_id,period:r.period,amountCents:Number(r.amount_cents),dueDate:String(r.due_date).slice(0,10),overdue:!review&&p.matched===0&&String(r.due_date).slice(0,10)<today,events:events.length,bankAuthenticated:false};
 }
 export function eventReplay(row,input,type,Conflict){
  if(!row)return false;

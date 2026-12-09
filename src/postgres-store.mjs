@@ -12,7 +12,7 @@ import {tariffProfile,profileKey} from './tariff-catalog.mjs';
 import {financialProfile,checkProfileTransition,checkEligibility,profileView} from './recipient-finance.mjs';
 import {reviewInput,reviewView} from './review-center.mjs';
 import {currentActor} from './audit-context.mjs';
-import {attemptInput,mockRecord,attemptView,cursorInput,subscriptionInput,consentInput,receiptInput,subscriptionView,eventReplay,localId} from './c6/journal.mjs';
+import {attemptInput,mockRecord,attemptView,cursorInput,subscriptionInput,consentInput,receiptInput,subscriptionView,eventReplay,localId,renewalInput,assertRenewal} from './c6/journal.mjs';
 const hash=x=>createHash('sha256').update(JSON.stringify(x)).digest('hex');
 const roles=new Set(['driver','merchant','courier','platform']);
 const row=async(c,sql,args=[])=> (await c.query(sql,args)).rows[0];
@@ -72,10 +72,10 @@ export async function openPostgresStore({password,port=55432,requireFinancialPro
     const last=await row(c,'SELECT * FROM review_actions WHERE operation_id=$1 ORDER BY seq DESC LIMIT 1',[r.id]);
     return reviewView(await serialize(c,r),stateOut(r),Number(counts.bad)>0,Number(counts.matched)>0,reviewOut(last));
   }
-  try{await tx(async c=>{await c.query('SELECT id FROM operations LIMIT 0');await c.query('SELECT adjustment_id FROM simulated_adjustments LIMIT 0');await c.query('SELECT id FROM tariff_profiles LIMIT 0');await c.query('SELECT recipient_id FROM recipient_finance_profiles LIMIT 0');await c.query('SELECT seq FROM review_actions LIMIT 0');await c.query('SELECT operator_id FROM operator_totp_steps LIMIT 0');await c.query('SELECT actor FROM audit LIMIT 0');await c.query('SELECT seq FROM c6_mock_attempts LIMIT 0');await c.query('SELECT reference FROM c6_subscriptions LIMIT 0');await c.query('SELECT seq FROM c6_subscription_events LIMIT 0');});}catch(e){await pool.end();throw e;}
+  try{await tx(async c=>{await c.query('SELECT id FROM operations LIMIT 0');await c.query('SELECT adjustment_id FROM simulated_adjustments LIMIT 0');await c.query('SELECT id FROM tariff_profiles LIMIT 0');await c.query('SELECT recipient_id FROM recipient_finance_profiles LIMIT 0');await c.query('SELECT seq FROM review_actions LIMIT 0');await c.query('SELECT operator_id FROM operator_totp_steps LIMIT 0');await c.query('SELECT actor FROM audit LIMIT 0');await c.query('SELECT seq FROM c6_mock_attempts LIMIT 0');await c.query('SELECT reference FROM c6_subscriptions LIMIT 0');await c.query('SELECT seq FROM c6_subscription_events LIMIT 0');await c.query('SELECT reference FROM c6_subscription_renewals LIMIT 0');});}catch(e){await pool.end();throw e;}
   const sub=async(c,id,locked=false)=>{const r=await row(c,'SELECT * FROM c6_subscriptions WHERE reference=$1'+(locked?' FOR UPDATE':''),[id]);if(!r)throw new Missing('Mensalidade fictícia não encontrada');return r;};
   const events=async(c,id)=>(await c.query('SELECT * FROM c6_subscription_events WHERE reference=$1 ORDER BY seq',[id])).rows;
-  const view=async(c,id)=>subscriptionView(await sub(c,id),await events(c,id));
+  const view=async(c,id)=>({...subscriptionView(await sub(c,id),await events(c,id)),previousReference:(await row(c,'SELECT previous_reference FROM c6_subscription_renewals WHERE reference=$1',[id]))?.previous_reference??null});
   const event=(input,type)=>tx(async c=>{
     await lock(c,'c6-event:'+input.eventId);if(type==='receipt')await lock(c,'c6-e2e:'+input.e2eId);
     await lock(c,'c6-sub:'+input.reference);await sub(c,input.reference);
@@ -107,6 +107,14 @@ export async function openPostgresStore({password,port=55432,requireFinancialPro
       if(old.length){const r=old[0];if(old.length!==1||r.reference!==p.reference||r.partner_id!==p.partnerId||r.period!==p.period||Number(r.amount_cents)!==p.amountCents||r.due_date!==p.dueDate)throw new Conflict('Mensalidade já cadastrada');return {...await view(c,p.reference),replayed:true};}
       await c.query('INSERT INTO c6_subscriptions(reference,partner_id,period,amount_cents,due_date) VALUES($1,$2,$3,$4,$5)',[p.reference,p.partnerId,p.period,p.amountCents,p.dueDate]);await audit(c,'c6.subscription_registered',p.reference);return {...await view(c,p.reference),replayed:false};
     });},
+    renewC6Subscription(input){const p=renewalInput(input);return tx(async c=>{
+ await lock(c,'c6-sub:'+p.reference);await lock(c,'c6-period:'+p.partnerId+':'+p.period);
+ const previous=await sub(c,p.previousReference);assertRenewal(previous,p,Conflict);
+ const old=(await c.query('SELECT * FROM c6_subscriptions WHERE reference=$1 OR (partner_id=$2 AND period=$3)',[p.reference,p.partnerId,p.period])).rows;
+ if(old.length){const r=old[0],link=await row(c,'SELECT previous_reference FROM c6_subscription_renewals WHERE reference=$1',[p.reference]);if(old.length!==1||r.reference!==p.reference||r.partner_id!==p.partnerId||r.period!==p.period||Number(r.amount_cents)!==p.amountCents||r.due_date!==p.dueDate||link?.previous_reference!==p.previousReference)throw new Conflict('Renovação conflitante');return {...await view(c,p.reference),replayed:true};}
+ await c.query('INSERT INTO c6_subscriptions(reference,partner_id,period,amount_cents,due_date) VALUES($1,$2,$3,$4,$5)',[p.reference,p.partnerId,p.period,p.amountCents,p.dueDate]);
+ await c.query('INSERT INTO c6_subscription_renewals(previous_reference,reference,actor) VALUES($1,$2,$3)',[p.previousReference,p.reference,currentActor()]);await audit(c,'c6.subscription_renewed',p.reference);return {...await view(c,p.reference),replayed:false};
+ });},
     recordC6Consent(input){return event(consentInput(input),'consent');},
     recordC6Receipt(input){return event(receiptInput(input),'receipt');},
     getC6Subscription(id){return tx(c=>view(c,localId(id)),{snapshot:true});},

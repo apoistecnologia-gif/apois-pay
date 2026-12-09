@@ -223,3 +223,14 @@ test('PostgreSQL real: C6 journal concurrent replay and isolated monthly ledger'
  await s.close();s=await openPostgresStore(opts);assert.equal((await s.getC6Subscription(m.reference)).status,'matched_simulated');assert.equal((await s.listC6Attempts()).find(x=>x.attemptId===a.attemptId).actor,'hml-op-pg-c6');
  }finally{await s.close();}
 });
+
+test('PG C6 renewal concurrency and persistence',{skip:!enabled},async()=>{const config={password:process.env.APOIS_PAY_HML_APP_PASSWORD};let s=await openPostgresStore(config);try{
+ const m={reference:'hml-pg-renew-dec',partnerId:'hml-pg-renew-partner',period:'2026-12',amountCents:1000,dueDate:'2026-12-15'};
+ const p={...m,previousReference:m.reference,reference:'hml-pg-renew-jan',period:'2027-01',dueDate:'2027-01-15',amountCents:1200};
+ await s.registerC6Subscription(m);await s.recordC6Consent({eventId:'hml-pg-renew-grant',reference:m.reference,consent:'granted'});
+ await s.recordC6Receipt({eventId:'hml-pg-renew-receipt',reference:m.reference,e2eId:'hml-pg-renew-e2e',amountCents:1000});
+ const revoked=await s.recordC6Consent({eventId:'hml-pg-renew-revoke',reference:m.reference,consent:'revoked'});assert.equal(revoked.reconciliation,'matched_simulated');
+ const v=await Promise.all(Array.from({length:8},()=>s.renewC6Subscription(p)));assert.equal(v.filter(x=>!x.replayed).length,1);assert.ok(v.every(x=>x.consent==='pending'&&x.previousReference===m.reference&&!x.accessPreview.enforcementEnabled));
+ await assert.rejects(s.renewC6Subscription({...p,amountCents:1300}),Conflict);await assert.rejects(s.renewC6Subscription({...p,partnerId:'hml-pg-other'}),Conflict);
+ await s.close();s=await openPostgresStore(config);assert.equal((await s.getC6Subscription(p.reference)).previousReference,m.reference);
+ }finally{await s.close();}});

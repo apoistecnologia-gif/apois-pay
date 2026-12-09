@@ -37,3 +37,15 @@ test('C6 monthly ledger: duplicate period, consent, e2e replay and conflict, no 
  assert.equal(s.listC6Subscriptions().length,2);assert.equal(s.getC6Subscription(m.reference).settled,false);assert.equal(s.monitoring().byKind.subscription.count,0);
  }finally{s.close();}
 });
+
+test('monthly renewal links next period; historical receipt survives revocation without enforcement',()=>{const s=openStore(':memory:');try{
+ const m={reference:'hml-renew-dec',partnerId:'hml-renew-partner',period:'2026-12',amountCents:1000,dueDate:'2026-12-15'};
+ const p={...m,previousReference:m.reference,reference:'hml-renew-jan',period:'2027-01',dueDate:'2027-01-15',amountCents:1200};
+ s.registerC6Subscription(m);s.recordC6Consent({eventId:'hml-renew-grant',reference:m.reference,consent:'granted'});
+ s.recordC6Receipt({eventId:'hml-renew-paid',reference:m.reference,e2eId:'hml-renew-e2e',amountCents:1000});
+ const revoked=s.recordC6Consent({eventId:'hml-renew-revoke',reference:m.reference,consent:'revoked'});
+ assert.equal(revoked.reconciliation,'matched_simulated');assert.equal(revoked.automaticDebitAllowed,false);
+ const next=s.renewC6Subscription(p);assert.equal(next.previousReference,m.reference);assert.equal(next.consent,'pending');assert.equal(next.amountCents,1200);assert.equal(next.accessPreview.enforcementEnabled,false);
+ assert.equal(s.renewC6Subscription(p).replayed,true);assert.throws(()=>s.renewC6Subscription({...p,amountCents:1300}),Conflict);assert.throws(()=>s.renewC6Subscription({...p,partnerId:'hml-other'}),Conflict);assert.throws(()=>s.renewC6Subscription({...p,reference:'hml-renew-mar',period:'2027-03',dueDate:'2027-03-15'}),Conflict);
+ const late=s.recordC6Receipt({eventId:'hml-renew-late',reference:m.reference,e2eId:'hml-renew-e2e2',amountCents:1000});assert.equal(late.reconciliation,'review_required');assert.equal(late.accessPreview.blockNewWork,false);assert.equal(late.accessPreview.interruptActiveWork,false);assert.equal(late.accessPreview.supportAvailable,true);assert.equal(s.monitoring().byKind.subscription.count,0);
+ }finally{s.close();}});

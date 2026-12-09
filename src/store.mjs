@@ -2,7 +2,7 @@ import {DatabaseSync} from 'node:sqlite';
 import {randomUUID,createHash} from 'node:crypto';
 import {installFinancial} from './financial.mjs';
 import {currentActor} from './audit-context.mjs';
-import {attemptInput,mockRecord,attemptView,cursorInput,subscriptionInput,consentInput,receiptInput,subscriptionView,eventReplay,localId} from './c6/journal.mjs';
+import {attemptInput,mockRecord,attemptView,cursorInput,subscriptionInput,consentInput,receiptInput,subscriptionView,eventReplay,localId,renewalInput,assertRenewal} from './c6/journal.mjs';
 import {checkEligibility} from './recipient-finance.mjs';
 import {calculateSplit,identifier,fail} from './split.mjs';
 export class Conflict extends Error {}
@@ -46,6 +46,10 @@ CREATE TABLE IF NOT EXISTS c6_subscription_events(
  seq INTEGER PRIMARY KEY AUTOINCREMENT,event_id TEXT UNIQUE NOT NULL,reference TEXT NOT NULL REFERENCES c6_subscriptions(reference),
  event_type TEXT NOT NULL CHECK(event_type IN ('consent','receipt')),consent TEXT,e2e_id TEXT UNIQUE,amount_cents INTEGER,created_at TEXT NOT NULL,
  CHECK((event_type='consent' AND consent IS NOT NULL AND consent IN ('granted','revoked') AND e2e_id IS NULL AND amount_cents IS NULL) OR (event_type='receipt' AND consent IS NULL AND e2e_id IS NOT NULL AND amount_cents IS NOT NULL AND amount_cents BETWEEN 1 AND 100000000)));
+CREATE TABLE IF NOT EXISTS c6_subscription_renewals(previous_reference TEXT NOT NULL UNIQUE REFERENCES c6_subscriptions(reference),reference TEXT PRIMARY KEY REFERENCES c6_subscriptions(reference),actor TEXT NOT NULL,created_at TEXT NOT NULL,CHECK(previous_reference<>reference));
+CREATE TRIGGER IF NOT EXISTS c6_renewal_binding BEFORE INSERT ON c6_subscription_renewals WHEN NOT EXISTS(SELECT 1 FROM c6_subscriptions p JOIN c6_subscriptions n ON n.reference=NEW.reference WHERE p.reference=NEW.previous_reference AND p.partner_id=n.partner_id AND n.period=strftime('%Y-%m',p.period||'-01','+1 month')) BEGIN SELECT RAISE(ABORT,'C6 renewal mismatch'); END;
+CREATE TRIGGER IF NOT EXISTS c6_renewal_no_update BEFORE UPDATE ON c6_subscription_renewals BEGIN SELECT RAISE(ABORT,'C6 append only'); END;
+CREATE TRIGGER IF NOT EXISTS c6_renewal_no_delete BEFORE DELETE ON c6_subscription_renewals BEGIN SELECT RAISE(ABORT,'C6 append only'); END;
 CREATE TRIGGER IF NOT EXISTS c6_mock_attempts_no_update BEFORE UPDATE ON c6_mock_attempts BEGIN SELECT RAISE(ABORT,'C6 append only'); END;
 CREATE TRIGGER IF NOT EXISTS c6_mock_attempts_no_delete BEFORE DELETE ON c6_mock_attempts BEGIN SELECT RAISE(ABORT,'C6 append only'); END;
 CREATE TRIGGER IF NOT EXISTS c6_subscriptions_no_update BEFORE UPDATE ON c6_subscriptions BEGIN SELECT RAISE(ABORT,'C6 append only'); END;
@@ -60,7 +64,7 @@ CREATE TRIGGER IF NOT EXISTS c6_subscription_events_no_delete BEFORE DELETE ON c
   const financial=installFinancial(db,{tx,audit,serialize,Conflict,Missing,requireFinancialProfile});
   const sub=id=>{const r=db.prepare('SELECT * FROM c6_subscriptions WHERE reference=?').get(id);if(!r)throw new Missing('Mensalidade fictícia não encontrada');return r;};
   const events=id=>db.prepare('SELECT * FROM c6_subscription_events WHERE reference=? ORDER BY seq').all(id);
-  const view=id=>subscriptionView(sub(id),events(id));
+  const view=id=>({...subscriptionView(sub(id),events(id)),previousReference:db.prepare('SELECT previous_reference FROM c6_subscription_renewals WHERE reference=?').get(id)?.previous_reference??null});
   const event=(input,type)=>tx(()=>{
     sub(input.reference);const old=db.prepare('SELECT * FROM c6_subscription_events WHERE event_id=?').get(input.eventId);
     if(eventReplay(old,input,type,Conflict))return {...view(input.reference),replayed:true};
@@ -89,6 +93,13 @@ CREATE TRIGGER IF NOT EXISTS c6_subscription_events_no_delete BEFORE DELETE ON c
       if(old.length){const r=old[0];if(old.length!==1||r.reference!==p.reference||r.partner_id!==p.partnerId||r.period!==p.period||r.amount_cents!==p.amountCents||r.due_date!==p.dueDate)throw new Conflict('Mensalidade já cadastrada');return {...view(p.reference),replayed:true};}
       db.prepare('INSERT INTO c6_subscriptions VALUES(?,?,?,?,?,?)').run(p.reference,p.partnerId,p.period,p.amountCents,p.dueDate,now());audit('c6.subscription_registered',p.reference);return {...view(p.reference),replayed:false};
     });},
+    renewC6Subscription(input){const p=renewalInput(input);return tx(()=>{
+ const previous=sub(p.previousReference);assertRenewal(previous,p,Conflict);
+ const old=db.prepare('SELECT * FROM c6_subscriptions WHERE reference=? OR (partner_id=? AND period=?)').all(p.reference,p.partnerId,p.period);
+ if(old.length){const r=old[0],link=db.prepare('SELECT previous_reference FROM c6_subscription_renewals WHERE reference=?').get(p.reference);if(old.length!==1||r.reference!==p.reference||r.partner_id!==p.partnerId||r.period!==p.period||r.amount_cents!==p.amountCents||r.due_date!==p.dueDate||link?.previous_reference!==p.previousReference)throw new Conflict('Renovação conflitante');return {...view(p.reference),replayed:true};}
+ db.prepare('INSERT INTO c6_subscriptions VALUES(?,?,?,?,?,?)').run(p.reference,p.partnerId,p.period,p.amountCents,p.dueDate,now());
+ db.prepare('INSERT INTO c6_subscription_renewals VALUES(?,?,?,?)').run(p.previousReference,p.reference,currentActor(),now());audit('c6.subscription_renewed',p.reference);return {...view(p.reference),replayed:false};
+ });},
     recordC6Consent(input){return event(consentInput(input),'consent');},
     recordC6Receipt(input){return event(receiptInput(input),'receipt');},
     getC6Subscription(id){return view(localId(id));},
