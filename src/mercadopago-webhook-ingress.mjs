@@ -1,6 +1,6 @@
 // Bounded HTTPS-proxy ingress adapter for Orders TEST notifications.
-// Intentionally not wired to src/server.mjs or any listener.
-// A future operator must explicitly enable it with a private TEST secret.
+// Routed by src/server.mjs at the dedicated path; unavailable unless TEST-only config is explicitly enabled.
+// The API remains loopback-only; public delivery requires a separately reviewed HTTPS reverse proxy.
 const path='/webhooks/mercadopago/orders/test';
 const defaultMaxBody=65536;
 const headerValues=(raw,name)=>{
