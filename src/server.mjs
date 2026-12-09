@@ -50,6 +50,7 @@ export function makeServer({store,token,tokens,webhookKey,reportKey,adjustmentKe
   if(adjustmentKey){secret(adjustmentKey);if([webhookKey,reportKey,...Object.values(tokens??{admin:token})].includes(adjustmentKey))throw new Error('Segredo de ajuste deve ser distinto');}
   if(mercadoPagoWebhookConfig?.enabled===true){
     const mpSecret=secret(mercadoPagoWebhookConfig.secret);
+    if(!/^[\x21-\x7e]{32,512}$/.test(mpSecret))throw new Error('Segredo de webhook Mercado Pago deve ser ASCII imprimível');
     if(mercadoPagoWebhookConfig.environment!=='hml'||mercadoPagoWebhookConfig.confirmTestWebhook!==true||! /^[1-9][0-9]{0,19}$/.test(mercadoPagoWebhookConfig.applicationId)||! /^[1-9][0-9]{0,19}$/.test(mercadoPagoWebhookConfig.sellerId))throw new Error('Configuração exclusiva de webhook Mercado Pago TEST inválida');
     const reserved=[...Object.values(suppliedTokens),...(Array.isArray(operators)?operators.map(operator=>operator?.token):[]),webhookKey,reportKey,adjustmentKey,adminTotpSecret].filter(Boolean);
     if(reserved.includes(mpSecret))throw new Error('Segredo de webhook Mercado Pago deve ser distinto');

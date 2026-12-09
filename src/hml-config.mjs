@@ -21,7 +21,7 @@ export function hmlConfig(env=process.env){
   const mpSecret=env.APOIS_PAY_MERCADOPAGO_TEST_WEBHOOK_SECRET||'';
   const mpApplication=env.APOIS_PAY_MERCADOPAGO_TEST_APPLICATION_ID||'';
   const mpSeller=env.APOIS_PAY_MERCADOPAGO_TEST_SELLER_ID||'';
-  if(mpSecret)secret(mpSecret);
+  if(mpSecret){secret(mpSecret);if(!/^[\x21-\x7e]{32,512}$/.test(mpSecret))throw new Error('Segredo de webhook Mercado Pago deve ser ASCII imprimível');}
   if(mpApplication&&!/^[1-9][0-9]{0,19}$/.test(mpApplication))throw new Error('ID de aplicação Mercado Pago inválido');
   if(mpSeller&&!/^[1-9][0-9]{0,19}$/.test(mpSeller))throw new Error('ID de vendedor Mercado Pago inválido');
   const otherSecrets=[...Object.values(tokens),...(Array.isArray(operators)?operators.map(operator=>operator?.token):[]),env.APOIS_PAY_SIMULATOR_WEBHOOK_KEY,env.APOIS_PAY_SIMULATOR_REPORT_KEY,env.APOIS_PAY_SIMULATOR_ADJUSTMENT_KEY,env.APOIS_PAY_ASAAS_SANDBOX_KEY,env.APOIS_PAY_HML_APP_PASSWORD,env.APOIS_PAY_HML_DB_PASSWORD,env.APOIS_PAY_ADMIN_TOTP_HEX].filter(Boolean);
