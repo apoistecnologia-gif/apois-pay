@@ -1,0 +1,40 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readMercadoPagoTestOrder,readMercadoPagoMonthlyOrder} from '../src/mercadopago-orders-read.mjs';
+import {monthlyOrdersTerms} from '../src/monthly-pix-contract.mjs';
+const expected={reference:'hml-mp-fixture-001',applicationId:'10001',sellerId:'10002',orderId:'ORDTEST1',paymentId:'PAYTEST1'};
+const config={credentialOrigin:'test_panel_confirmed',confirmReadOnly:true,expected,token:'synthetic-test-token-not-secret'};
+const sample=(e=expected,amount='50.00')=>({id:e.orderId,external_reference:e.reference,type:'online',processing_mode:'automatic',country_code:'BRA',total_amount:amount,total_paid_amount:amount,user_id:e.sellerId,integration_data:{application_id:e.applicationId},status:'processed',status_detail:'accredited',transactions:{payments:[{id:e.paymentId,amount,paid_amount:amount,status:'processed',status_detail:'accredited',payment_method:{id:'pix',type:'bank_transfer',ticket_url:'https://www.mercadopago.com.br/sandbox/payments/123/ticket?hash=synthetic-only'}}]}});
+const reply=body=>async()=>new Response(JSON.stringify(body),{status:200});
+test('fixed GET to official origin, no redirects or raw identifiers, response shape only',async()=>{
+ let calls=0;const a=sample();a.payer={email:'synthetic-payer@example.invalid'};
+ const r=await readMercadoPagoTestOrder(config,async(url,options)=>{calls++;assert.equal(url,'https://api.mercadopago.com/v1/orders/ORDTEST1');assert.equal(options.method,'GET');assert.equal(options.redirect,'error');assert.equal(options.headers.Authorization,'Bearer '+config.token);assert.equal(Object.hasOwn(options,'body'),false);assert.ok(options.signal instanceof AbortSignal);return new Response(JSON.stringify(a));});
+ assert.equal(calls,1);assert.equal(r.httpStatus,200);assert.equal(r.assessment,'credited_shape_only');assert.equal(r.identityFieldsMatch,true);assert.equal(r.sandboxTicketHint,true);
+ for(const k of ['environmentVerified','bankAuthenticated','productionEnabled','orderCreated','settled','accessGranted'])assert.equal(r[k],false);
+ for(const hidden of [config.token,expected.orderId,expected.paymentId,'synthetic-payer','synthetic-only'])assert.ok(!JSON.stringify(r).includes(hidden));
+});
+test('refuses unconfirmed credentials, malformed identity and path injection before request',async()=>{
+ const noRequest=async()=>{assert.fail('unexpected network request');};
+ for(const change of [{credentialOrigin:'production'},{confirmReadOnly:false},{token:'bad token'},{expected:{...expected,orderId:'ORD../bad'}},{expected:{...expected,applicationId:'0'}},{expected:{...expected,extra:'unexpected'}}]){
+  const r=await readMercadoPagoTestOrder({...config,...change},noRequest);assert.equal(r.assessment,'read_not_authorized');assert.equal(r.requestAttempted,false);
+ }
+});
+test('read rejects mismatched identity, paid amount, real-mode signal and refund; sandbox hint is not proof',async()=>{
+ for(const mutate of [a=>a.user_id='999',a=>a.integration_data.application_id='999',a=>a.total_paid_amount='49.99',a=>a.transactions.payments[0].paid_amount='49.99',a=>a.live_mode=true,a=>a.transactions.refunds=[{}]]){
+  const a=sample();mutate(a);const r=await readMercadoPagoTestOrder(config,reply(a));assert.equal(r.assessment,'review_required');assert.equal(r.accessGranted,false);
+ }
+ const a=sample();a.transactions.payments[0].payment_method.ticket_url='https://www.mercadopago.com.br.evil.invalid/sandbox/payments/123/ticket';const r=await readMercadoPagoTestOrder(config,reply(a));assert.equal(r.sandboxTicketHint,false);assert.equal(r.environmentVerified,false);
+});
+test('HTTP errors, redirect/transport error, invalid JSON and bounded response are sanitized and never retried',async()=>{
+ for(const [response,assessment,status] of [[()=>new Response('private error',{status:401}),'http_error',401],[()=>new Response('not-json'),'response_invalid',200],[()=>new Response('x'.repeat(1048577)),'response_too_large',200],[()=>{throw Error(config.token);},'transport_or_response_error',null]]){
+  let calls=0;const r=await readMercadoPagoTestOrder(config,async()=>{calls++;return response();});assert.equal(calls,1);assert.equal(r.assessment,assessment);assert.equal(r.httpStatus,status);assert.ok(!JSON.stringify(r).includes(config.token));assert.equal(r.orderCreated,false);
+ }
+});
+test('commercial read derives R$99.90 and provider reference, never adopts R$50 fixture',async()=>{
+ const input={partnerId:'hml-read-driver',period:'2026-12',dueDate:'2026-12-15',planId:'driver',provider:'mercadopago'};
+ const e={...expected,reference:monthlyOrdersTerms(input).external_reference},c={...config,expected:e};
+ const r=await readMercadoPagoMonthlyOrder(c,input,reply(sample(e,'99.90')));assert.equal(r.assessment,'credited_shape_only');assert.equal(r.settled,false);
+ assert.equal((await readMercadoPagoMonthlyOrder(c,input,reply(sample(e)))).assessment,'review_required');
+ assert.equal((await readMercadoPagoMonthlyOrder(config,input,async()=>assert.fail('unexpected request'))).assessment,'monthly_reference_mismatch');
+ assert.equal((await readMercadoPagoMonthlyOrder(c,{...input,provider:'c6bank'},async()=>assert.fail('unexpected request'))).assessment,'monthly_contract_invalid');
+});

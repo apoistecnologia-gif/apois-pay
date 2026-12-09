@@ -1,6 +1,7 @@
 // Offline contract only. No transport, no access token, no payment or entitlement mutation.
 // MP official Checkout Transparente Orders test Pix guide (reviewed 2026-12-09).
 import {createHash} from 'node:crypto';
+import {monthlyOrdersTerms} from './monthly-pix-contract.mjs';
 const sha=value=>createHash('sha256').update(value).digest('hex');
 const referencePattern=/^hml-mp-[a-z0-9-]{8,48}$/;
 const idPattern=/^[A-Za-z0-9_-]{1,80}$/;
@@ -15,16 +16,29 @@ export function testPixOrder(reference){
  return {mode:'offline_contract',method:'POST',path:'/v1/orders',idempotencyKey:sha('apois-pay:mp:pix:test:v1:'+reference),body,networkAllowed:false};
 }
 // Both order AND payment must match. Inputs are examples, not independently authenticated evidence.
-export function inspectTestPixOrder(order,expected){
+function inspectPixOrderShape(order,expected,amount){
  const base={mode:'offline_contract',provider:'mercadopago',bankAuthenticated:false,networkAllowed:false,accessGranted:false,settled:false};
  const result=assessment=>({...base,assessment});
  if(!expected||typeof expected.reference!=='string'||!referencePattern.test(expected.reference)||typeof expected.applicationId!=='string'||!accountIdPattern.test(expected.applicationId)||typeof expected.sellerId!=='string'||!accountIdPattern.test(expected.sellerId)||!isId(expected.orderId)||!isId(expected.paymentId))return result('review_required');
  const payments=order?.transactions?.payments;
  if(!Array.isArray(payments)||payments.length!==1)return result('review_required');
  const p=payments[0];
- if(!p||order.id!==expected.orderId||p.id!==expected.paymentId||order.external_reference!==expected.reference||accountId(order.integration_data?.application_id)!==expected.applicationId||accountId(order.user_id)!==expected.sellerId||order.type!=='online'||order.processing_mode!=='automatic'||order.country_code!=='BRA'||order.total_amount!==fixtureAmount||p.amount!==fixtureAmount||p.payment_method?.id!=='pix'||p.payment_method?.type!=='bank_transfer'||!moneyPattern.test(p.amount))return result('review_required');
- if(order.status==='processed'&&order.status_detail==='accredited'&&p.status==='processed'&&p.status_detail==='accredited'&&(!Object.hasOwn(order.transactions,'refunds')||Array.isArray(order.transactions.refunds)&&order.transactions.refunds.length===0)&&(!Object.hasOwn(p,'refunded_amount')||p.refunded_amount==='0.00'))return result('credited_shape_only');
+ if(!p||order.id!==expected.orderId||p.id!==expected.paymentId||order.external_reference!==expected.reference||accountId(order.integration_data?.application_id)!==expected.applicationId||accountId(order.user_id)!==expected.sellerId||order.type!=='online'||order.processing_mode!=='automatic'||order.country_code!=='BRA'||order.total_amount!==amount||p.amount!==amount||p.payment_method?.id!=='pix'||p.payment_method?.type!=='bank_transfer'||!moneyPattern.test(p.amount))return result('review_required');
+ if(order.live_mode===true||(!Object.hasOwn(order.transactions,'refunds')?false:!Array.isArray(order.transactions.refunds)||order.transactions.refunds.length!==0)||Object.hasOwn(p,'refunded_amount')&&p.refunded_amount!=='0.00')return result('review_required');
+ if(order.status==='processed'&&order.status_detail==='accredited'&&p.status==='processed'&&p.status_detail==='accredited'){
+  if(Object.hasOwn(order,'total_paid_amount')&&order.total_paid_amount!==amount||Object.hasOwn(p,'paid_amount')&&p.paid_amount!==amount)return result('review_required');
+  return result('credited_shape_only');
+ }
  if(order.status==='action_required'&&order.status_detail==='waiting_transfer'&&p.status==='action_required'&&p.status_detail==='waiting_transfer')return result('awaiting_transfer_shape_only');
  if(order.status==='processing'&&order.status_detail==='in_process'&&p.status==='processing'&&p.status_detail==='in_process')return result('processing_shape_only');
  return result('review_required');
+}
+
+export function inspectTestPixOrder(order,expected){
+ return inspectPixOrderShape(order,expected,fixtureAmount);
+}
+export function inspectMonthlyPixOrder(order,expected,input){
+ const terms=monthlyOrdersTerms(input);
+ if(expected?.reference!==terms.external_reference)return inspectPixOrderShape(null,expected,terms.total_amount);
+ return inspectPixOrderShape(order,expected,terms.total_amount);
 }
