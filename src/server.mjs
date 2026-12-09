@@ -21,6 +21,7 @@ import {pathToFileURL} from 'node:url';
 import {InputError,calculateSplit} from './split.mjs';
 import {openStore,Conflict,Missing} from './store.mjs';
 import {openPostgresStore} from './postgres-store.mjs';
+import {createMercadoPagoOrdersTestIngress} from './mercadopago-webhook-ingress.mjs';
 const MAX=16384;
 function send(res,status,data){
   res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});
@@ -39,7 +40,7 @@ function parse(raw){
   return data;
 }
 async function body(req){return parse(await rawBody(req));}
-export function makeServer({store,token,tokens,webhookKey,reportKey,adjustmentKey,adminTotpSecret,operators,worker,strict=false,rateLimit=600,loginLimit=5}){
+export function makeServer({store,token,tokens,webhookKey,reportKey,adjustmentKey,mercadoPagoWebhookConfig,adminTotpSecret,operators,worker,strict=false,rateLimit=600,loginLimit=5}){
   const suppliedTokens=tokens??(token?{admin:token}:{});
   if(Object.values(suppliedTokens).some(v=>typeof v==='string'&&v.startsWith('session_')))throw new Error('Prefixo de sessão reservado');
   if(strict&&(operators===undefined||suppliedTokens.admin||suppliedTokens.auditor||adminTotpSecret))throw new Error('Configuração de acesso estrito inválida');
@@ -53,6 +54,7 @@ export function makeServer({store,token,tokens,webhookKey,reportKey,adjustmentKe
   const sessions=adminTotpSecret?adminSessions(adminTotpSecret):null;
   const allow=fixedWindowLimiter({limit:rateLimit,windowMs:60000});
   const loginAllow=fixedWindowLimiter({limit:loginLimit,windowMs:60000});
+  const mercadoPagoTestIngress=createMercadoPagoOrdersTestIngress({store,config:mercadoPagoWebhookConfig});
   const limited=(res,seconds)=>{res.setHeader('Retry-After',String(seconds));return send(res,429,{error:'Limite de requisições; tente mais tarde'});};
   const denied=res=>send(res,403,{error:'Permissão insuficiente'});
   const server=createServer(async(req,res)=>{
@@ -64,6 +66,7 @@ export function makeServer({store,token,tokens,webhookKey,reportKey,adjustmentKe
       const url=new URL(req.url,'http://localhost');
       if(req.method==='GET'&&url.pathname==='/health')return send(res,200,{mode:'simulation_only'});
       const p=url.pathname,m=req.method;
+      if(p==='/webhooks/mercadopago/orders/test')return mercadoPagoTestIngress(req,res);
       const retry=allow();if(retry)return limited(res,retry);
       if(m==='GET'&&p==='/admin'){
         res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"});return res.end(readFileSync(new URL('../public/admin.html',import.meta.url)));
@@ -283,7 +286,7 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
   let server,worker;
   try{
     worker=config.workerEnabled?createSimulatorWorker({store,onFailure:()=>console.error('Falha no simulador; nova tentativa programada')}):undefined;
-    server=makeServer({store,tokens,operators,worker,strict,webhookKey:process.env.APOIS_PAY_SIMULATOR_WEBHOOK_KEY,reportKey:process.env.APOIS_PAY_SIMULATOR_REPORT_KEY,adjustmentKey:process.env.APOIS_PAY_SIMULATOR_ADJUSTMENT_KEY,adminTotpSecret:process.env.APOIS_PAY_ADMIN_TOTP_HEX});
+    server=makeServer({store,tokens,operators,worker,strict,mercadoPagoWebhookConfig:config.mercadoPagoWebhook,webhookKey:process.env.APOIS_PAY_SIMULATOR_WEBHOOK_KEY,reportKey:process.env.APOIS_PAY_SIMULATOR_REPORT_KEY,adjustmentKey:process.env.APOIS_PAY_SIMULATOR_ADJUSTMENT_KEY,adminTotpSecret:process.env.APOIS_PAY_ADMIN_TOTP_HEX});
   }catch(e){await store.close();throw e;}
   server.listen(port,'127.0.0.1',()=>{worker?.start();console.log('APOIS PAY local, somente simulação, '+config.mode+', porta '+port);});
   let shuttingDown=false;
