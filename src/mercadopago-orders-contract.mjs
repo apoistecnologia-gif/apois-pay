@@ -1,0 +1,30 @@
+// Offline contract only. No transport, no access token, no payment or entitlement mutation.
+// MP official Checkout Transparente Orders test Pix guide (reviewed 2026-12-09).
+import {createHash} from 'node:crypto';
+const sha=value=>createHash('sha256').update(value).digest('hex');
+const referencePattern=/^hml-mp-[a-z0-9-]{8,48}$/;
+const idPattern=/^[A-Za-z0-9_-]{1,80}$/;
+const accountIdPattern=/^[1-9][0-9]{0,19}$/;
+const moneyPattern=/^(?:0|[1-9][0-9]{0,8})\.[0-9]{2}$/;
+const fixtureAmount='50.00';
+const isId=v=>typeof v==='string'&&idPattern.test(v);
+const accountId=v=>typeof v==='string'&&accountIdPattern.test(v)?v:Number.isSafeInteger(v)&&v>0?String(v):null;
+export function testPixOrder(reference){
+ if(typeof reference!=='string'||!referencePattern.test(reference))throw new Error('Referência HML inválida');
+ const body={type:'online',external_reference:reference,total_amount:fixtureAmount,processing_mode:'automatic',payer:{email:'test_payer@example.com',first_name:'APRO'},transactions:{payments:[{amount:fixtureAmount,payment_method:{id:'pix',type:'bank_transfer'}}]}};
+ return {mode:'offline_contract',method:'POST',path:'/v1/orders',idempotencyKey:sha('apois-pay:mp:pix:test:v1:'+reference),body,networkAllowed:false};
+}
+// Both order AND payment must match. Inputs are examples, not independently authenticated evidence.
+export function inspectTestPixOrder(order,expected){
+ const base={mode:'offline_contract',provider:'mercadopago',bankAuthenticated:false,networkAllowed:false,accessGranted:false,settled:false};
+ const result=assessment=>({...base,assessment});
+ if(!expected||typeof expected.reference!=='string'||!referencePattern.test(expected.reference)||typeof expected.applicationId!=='string'||!accountIdPattern.test(expected.applicationId)||typeof expected.sellerId!=='string'||!accountIdPattern.test(expected.sellerId)||!isId(expected.orderId)||!isId(expected.paymentId))return result('review_required');
+ const payments=order?.transactions?.payments;
+ if(!Array.isArray(payments)||payments.length!==1)return result('review_required');
+ const p=payments[0];
+ if(!p||order.id!==expected.orderId||p.id!==expected.paymentId||order.external_reference!==expected.reference||accountId(order.integration_data?.application_id)!==expected.applicationId||accountId(order.user_id)!==expected.sellerId||order.type!=='online'||order.processing_mode!=='automatic'||order.country_code!=='BRA'||order.total_amount!==fixtureAmount||p.amount!==fixtureAmount||p.payment_method?.id!=='pix'||p.payment_method?.type!=='bank_transfer'||!moneyPattern.test(p.amount))return result('review_required');
+ if(order.status==='processed'&&order.status_detail==='accredited'&&p.status==='processed'&&p.status_detail==='accredited'&&(!Object.hasOwn(order.transactions,'refunds')||Array.isArray(order.transactions.refunds)&&order.transactions.refunds.length===0)&&(!Object.hasOwn(p,'refunded_amount')||p.refunded_amount==='0.00'))return result('credited_shape_only');
+ if(order.status==='action_required'&&order.status_detail==='waiting_transfer'&&p.status==='action_required'&&p.status_detail==='waiting_transfer')return result('awaiting_transfer_shape_only');
+ if(order.status==='processing'&&order.status_detail==='in_process'&&p.status==='processing'&&p.status_detail==='in_process')return result('processing_shape_only');
+ return result('review_required');
+}
