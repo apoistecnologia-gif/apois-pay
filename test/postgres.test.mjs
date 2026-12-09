@@ -305,3 +305,15 @@ test('PG lookup journal: exclusive concurrent claim, newer delivery and persiste
   await s.close();s=null;s=await openPostgresStore(config);assert.equal((await s.claimMercadoPagoLookup(resourceKey)).assessment,'inspection_current');
  }finally{if(s)await s.close();}
 });
+
+test('PG existing fixture executor: verified delivery, one GET and persistent completion without settlement',{skip:!enabled},async()=>{
+ const {createHmac}=await import('node:crypto');const {executeExistingTestOrderLookupOnce}=await import('../src/mercadopago-lookup-executor.mjs');
+ const pgConfig={password:process.env.APOIS_PAY_HML_APP_PASSWORD};let s=await openPostgresStore(pgConfig);
+ const expected={reference:'hml-mp-pix-20261209-01',applicationId:'50001',sellerId:'50002',orderId:'ORDPGEXECUTORFIXTURE1',paymentId:'PAYPGEXECUTORFIXTURE1'};
+ const scope={environment:'hml',confirmTestWebhook:true,secret:'pg-executor-fixture-webhook-secret',applicationId:expected.applicationId,sellerId:expected.sellerId},config={confirmExistingFixtureLookup:true,credentialOrigin:'test_panel_confirmed',confirmReadOnly:true,token:'pg-executor-fixture-token',expected};
+ const ts=String(Date.now()),rid='pg-executor-delivery-one',signature=createHmac('sha256',scope.secret).update('id:'+expected.orderId+';request-id:'+rid+';ts:'+ts+';').digest('hex');
+ const req={method:'POST',url:'/webhooks/mercadopago/orders/test?data.id='+expected.orderId+'&type=order',rawHeaders:['x-signature','ts='+ts+',v1='+signature,'x-request-id',rid],body:JSON.stringify({type:'order',api_version:'v1',action:'order.processed',live_mode:false,application_id:scope.applicationId,user_id:scope.sellerId,data:{id:expected.orderId}})};
+ const body={id:expected.orderId,external_reference:expected.reference,type:'online',processing_mode:'automatic',country_code:'BRA',total_amount:'50.00',user_id:expected.sellerId,integration_data:{application_id:expected.applicationId},status:'processed',status_detail:'accredited',transactions:{payments:[{id:expected.paymentId,amount:'50.00',status:'processed',status_detail:'accredited',payment_method:{id:'pix',type:'bank_transfer'}}]}};
+ try{await s.quarantineMercadoPagoWebhook(scope,req);let calls=0;const r=await executeExistingTestOrderLookupOnce(s,config,async(url,o)=>{calls++;assert.equal(o.method,'GET');return new Response(JSON.stringify(body));});assert.equal(calls,1);assert.equal(r.assessment,'inspection_recorded');assert.equal(r.completionStored,true);assert.equal(r.settled,false);
+ await s.close();s=null;s=await openPostgresStore(pgConfig);assert.equal((await executeExistingTestOrderLookupOnce(s,config,async()=>assert.fail('unexpected second GET'))).assessment,'inspection_current');}finally{if(s)await s.close();}
+});

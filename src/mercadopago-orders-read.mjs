@@ -5,7 +5,7 @@ const origin='https://api.mercadopago.com';
 const maxBytes=1048576;
 const safe=(value,pattern)=>typeof value==='string'&&pattern.test(value);
 const expectedKeys='applicationId,orderId,paymentId,reference,sellerId';
-function validExpected(x){
+export function validExpected(x){
  return !!x&&typeof x==='object'&&!Array.isArray(x)&&Object.keys(x).sort().join(',')===expectedKeys&&
  safe(x.reference,/^hml-mp-[a-z0-9-]{8,48}$/)&&safe(x.applicationId,/^[1-9][0-9]{0,19}$/)&&safe(x.sellerId,/^[1-9][0-9]{0,19}$/)&&
  safe(x.orderId,/^ORD[A-Za-z0-9_-]{1,77}$/)&&safe(x.paymentId,/^PAY[A-Za-z0-9_-]{1,77}$/);
@@ -21,9 +21,12 @@ function sandboxHint(order){
  if(typeof ticket!=='string'||ticket.length>2048)return false;
  try{const u=new URL(ticket);return u.origin==='https://www.mercadopago.com.br'&&!u.username&&!u.password&&/^\/sandbox\/payments\/[0-9]+\/ticket$/.test(u.pathname);}catch{return false;}
 }
+export function validReadConfig(config){
+ return !!config&&config.credentialOrigin==='test_panel_confirmed'&&config.confirmReadOnly===true&&validExpected(config.expected)&&safe(config.token,/^[\x21-\x7e]{16,512}$/);
+}
 async function readOrder(config,inspect,request){
  const b=base(),result=(assessment,more={})=>({...b,...more,assessment});
- if(!config||config.credentialOrigin!=='test_panel_confirmed'||config.confirmReadOnly!==true||!validExpected(config.expected)||!safe(config.token,/^[\x21-\x7e]{16,512}$/)||typeof request!=='function')return result('read_not_authorized');
+ if(!validReadConfig(config)||typeof request!=='function')return result('read_not_authorized');
  const e={...config.expected};
  b.requestAttempted=true;
  try{
