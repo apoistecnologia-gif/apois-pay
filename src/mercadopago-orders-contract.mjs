@@ -34,6 +34,29 @@ function inspectPixOrderShape(order,expected,amount){
  return result('review_required');
 }
 
+// Separate HML request contract for a new monthly membership Pix order.
+ // This only constructs a deterministic request shape. It never sends the order.
+ // The payer below is a synthetic Mercado Pago test user, not a real driver.
+export function monthlyPixOrder(input){
+ const terms=monthlyOrdersTerms(input);
+ const body={
+  type:'online',
+  external_reference:terms.external_reference,
+  total_amount:terms.total_amount,
+  processing_mode:'automatic',
+  payer:{email:'test_payer@example.com',first_name:'APRO'},
+  transactions:{payments:[{amount:terms.payment_amount,payment_method:{id:terms.payment_method_id,type:terms.payment_method_type}}]}
+ };
+ return Object.freeze({
+  mode:'offline_contract',provider:'mercadopago',purpose:'own_driver_membership',
+  method:'POST',path:'/v1/orders',externalReference:terms.external_reference,
+  obligationKey:terms.obligationKey,snapshotHash:terms.snapshotHash,
+  amountCents:9990,currency:'BRL',
+  idempotencyKey:sha('apois-pay:mp:monthly-pix:v1:'+terms.snapshotHash),
+  body,networkAllowed:false,issuanceEnabled:false,automaticDebitAllowed:false,
+  settled:false,accessGranted:false
+ });
+}
 export function inspectTestPixOrder(order,expected){
  return inspectPixOrderShape(order,expected,fixtureAmount);
 }
