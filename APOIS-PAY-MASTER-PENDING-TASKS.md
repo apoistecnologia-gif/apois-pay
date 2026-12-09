@@ -269,3 +269,6 @@ O proprietário reiterou que não dispõe de franquia privada de Actions e autor
 
 ## 44. CI pública sintética — validação cumulativa Mercado Pago
 Baseline fd6fd07c38c7c04bd592b9c0937098028fd4397e; visibilidade pública temporária confirmada após autorização do proprietário. Disparo da CI existente para validar cumulativamente os contratos Orders e preflight com respostas fictícias. Nenhum marcador de rede externa, uso de secret, operação financeira ou alteração de workflow. Resultado pendente; preservar main e PR draft, não confundir CI sintética com autenticação Mercado Pago. Seção23 permanece bloqueada. Privatizar ao encerrar.
+
+### 44-A. Resultado observado
+CI48301947446: browser-hml 148296279285 success; test (22) 148296279416 success; test (24) 148296279620 success; postgres-hml 148296279744 success. 4/4 jobs aprovados. Node24: 169 testes, 152 pass, 17 skips condicionais, zero fail. Contratos MP Orders/preflight aprovados no ambiente sintético. Nenhuma chamada externa MP/C6, uso de secrets ou emissão. Autenticação real MP pendente de ambiente protegido sem custo; não confundir testes fictícios com autorização. Main/draft preservados conforme PR consultada. Privatizar ao encerrar. [skip ci].
