@@ -14,7 +14,7 @@ test('HML config keeps Mercado Pago ingress disabled by default and validates ex
  const enabled=hmlConfig({...base,APOIS_PAY_MERCADOPAGO_TEST_WEBHOOK_ENABLED:'true',APOIS_PAY_MERCADOPAGO_TEST_WEBHOOK_CONFIRM:'true',APOIS_PAY_MERCADOPAGO_TEST_WEBHOOK_SECRET:secret,APOIS_PAY_MERCADOPAGO_TEST_APPLICATION_ID:'70001',APOIS_PAY_MERCADOPAGO_TEST_SELLER_ID:'70002'});
  assert.equal(enabled.mercadoPagoWebhook.enabled,true);assert.equal(enabled.mercadoPagoWebhook.environment,'hml');
  assert.throws(()=>hmlConfig({...base,APOIS_PAY_MERCADOPAGO_TEST_WEBHOOK_ENABLED:'true',APOIS_PAY_MERCADOPAGO_TEST_WEBHOOK_SECRET:secret,APOIS_PAY_MERCADOPAGO_TEST_APPLICATION_ID:'70001',APOIS_PAY_MERCADOPAGO_TEST_SELLER_ID:'70002'}));
- assert.throws(()=>hmlConfig({...base,APOIS_PAY_MERCADOPAGO_TEST_WEBHOOK_ENABLED:'true',APOIS_PAY_MERCADOPAGO_TEST_WEBHOOK_CONFIRM:'true',APOIS_PAY_MERCADOPAGO_TEST_WEBHOOK_SECRET:token,APOIS_PAY_MERCADOPAGO_TEST_APPLICATION_ID:'70001',APOIS_PAY_MERCADOPAGO_TEST_SELLER_ID:'70002',APOIS_PAY_API_TOKEN:token}));
+ assert.throws(()=>hmlConfig({...base,APOIS_PAY_MERCADOPAGO_TEST_WEBHOOK_ENABLED:'true',APOIS_PAY_MERCADOPAGO_TEST_WEBHOOK_CONFIRM:'true',APOIS_PAY_MERCADOPAGO_TEST_WEBHOOK_SECRET:operator.token,APOIS_PAY_MERCADOPAGO_TEST_APPLICATION_ID:'70001',APOIS_PAY_MERCADOPAGO_TEST_SELLER_ID:'70002'}));
  assert.throws(()=>hmlConfig({...base,APOIS_PAY_MERCADOPAGO_TEST_WEBHOOK_ENABLED:'true',APOIS_PAY_MERCADOPAGO_TEST_WEBHOOK_CONFIRM:'true',APOIS_PAY_MERCADOPAGO_TEST_WEBHOOK_SECRET:secret,APOIS_PAY_MERCADOPAGO_TEST_APPLICATION_ID:'0',APOIS_PAY_MERCADOPAGO_TEST_SELLER_ID:'70002'}));
 });
 test('loopback API wires the dedicated Orders TEST path only after explicit opt-in; no API bearer needed',async t=>{
@@ -30,6 +30,9 @@ test('loopback API wires the dedicated Orders TEST path only after explicit opt-
  r=await fetch(root+url,{method:'POST',headers,body:JSON.stringify(payload)});assert.equal(r.status,200);
  r=await fetch(root+url,{method:'POST',headers:{...headers,'X-Signature':'ts='+ts+',v1='+'0'.repeat(64)},body:JSON.stringify(payload)});assert.equal(r.status,401);
  r=await fetch(root+url,{method:'GET'});assert.equal(r.status,405);
+});
+test('server refuses a webhook secret reused as an API bearer token',()=>{
+ const store=openStore(':memory:');try{assert.throws(()=>makeServer({store,token,mercadoPagoWebhookConfig:{enabled:true,environment:'hml',confirmTestWebhook:true,secret:token,applicationId:'71001',sellerId:'71002'}}));}finally{store.close();}
 });
 test('loopback API keeps Orders TEST path unavailable when configuration is absent',async t=>{
  const store=openStore(':memory:');const server=makeServer({store,token});

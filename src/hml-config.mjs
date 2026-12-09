@@ -24,7 +24,7 @@ export function hmlConfig(env=process.env){
   if(mpSecret)secret(mpSecret);
   if(mpApplication&&!/^[1-9][0-9]{0,19}$/.test(mpApplication))throw new Error('ID de aplicação Mercado Pago inválido');
   if(mpSeller&&!/^[1-9][0-9]{0,19}$/.test(mpSeller))throw new Error('ID de vendedor Mercado Pago inválido');
-  const otherSecrets=[...Object.values(tokens),env.APOIS_PAY_SIMULATOR_WEBHOOK_KEY,env.APOIS_PAY_SIMULATOR_REPORT_KEY,env.APOIS_PAY_SIMULATOR_ADJUSTMENT_KEY,env.APOIS_PAY_ASAAS_SANDBOX_KEY,env.APOIS_PAY_HML_APP_PASSWORD,env.APOIS_PAY_HML_DB_PASSWORD,env.APOIS_PAY_ADMIN_TOTP_HEX].filter(Boolean);
+  const otherSecrets=[...Object.values(tokens),...(Array.isArray(operators)?operators.map(operator=>operator?.token):[]),env.APOIS_PAY_SIMULATOR_WEBHOOK_KEY,env.APOIS_PAY_SIMULATOR_REPORT_KEY,env.APOIS_PAY_SIMULATOR_ADJUSTMENT_KEY,env.APOIS_PAY_ASAAS_SANDBOX_KEY,env.APOIS_PAY_HML_APP_PASSWORD,env.APOIS_PAY_HML_DB_PASSWORD,env.APOIS_PAY_ADMIN_TOTP_HEX].filter(Boolean);
   if(mpSecret&&otherSecrets.includes(mpSecret))throw new Error('Segredo de webhook Mercado Pago deve ser exclusivo');
   if(mpEnabled&&(!mpConfirmed||!mpSecret||!mpApplication||!mpSeller))throw new Error('Webhook Mercado Pago TEST exige confirmação, segredo e IDs independentes');
   const mercadoPagoWebhook={enabled:mpEnabled,environment:'hml',confirmTestWebhook:mpConfirmed,secret:mpSecret,applicationId:mpApplication,sellerId:mpSeller};

@@ -48,6 +48,12 @@ export function makeServer({store,token,tokens,webhookKey,reportKey,adjustmentKe
   if(webhookKey){secret(webhookKey);if(Object.values(tokens??{admin:token}).includes(webhookKey))throw new Error('Segredo webhook deve ser distinto');}
   if(reportKey){secret(reportKey);if([webhookKey,...Object.values(tokens??{admin:token})].includes(reportKey))throw new Error('Segredo de relatório deve ser distinto');}
   if(adjustmentKey){secret(adjustmentKey);if([webhookKey,reportKey,...Object.values(tokens??{admin:token})].includes(adjustmentKey))throw new Error('Segredo de ajuste deve ser distinto');}
+  if(mercadoPagoWebhookConfig?.enabled===true){
+    const mpSecret=secret(mercadoPagoWebhookConfig.secret);
+    if(mercadoPagoWebhookConfig.environment!=='hml'||mercadoPagoWebhookConfig.confirmTestWebhook!==true||! /^[1-9][0-9]{0,19}$/.test(mercadoPagoWebhookConfig.applicationId)||! /^[1-9][0-9]{0,19}$/.test(mercadoPagoWebhookConfig.sellerId))throw new Error('Configuração exclusiva de webhook Mercado Pago TEST inválida');
+    const reserved=[...Object.values(suppliedTokens),...(Array.isArray(operators)?operators.map(operator=>operator?.token):[]),webhookKey,reportKey,adjustmentKey,adminTotpSecret].filter(Boolean);
+    if(reserved.includes(mpSecret))throw new Error('Segredo de webhook Mercado Pago deve ser distinto');
+  }
   const individual=operators!==undefined;
   if(individual&&adminTotpSecret)throw new Error('Não misture MFA legado e individual');
   const operatorsAuth=individual?operatorSessions(operators,{reservedSecrets:[...Object.values(tokens??{admin:token}),webhookKey,reportKey,adjustmentKey],consumeStep:(id,step)=>withActor(id,()=>store.consumeOperatorStep(id,step)),loginLimit}):null;
