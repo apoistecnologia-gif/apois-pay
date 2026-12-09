@@ -11,7 +11,7 @@ import {withActor} from './audit-context.mjs';
 import {hmlConfig} from './hml-config.mjs';
 import {providerReadiness} from './provider-readiness.mjs';
 import {c6Readiness} from './c6/readiness.mjs';
-import {monthlyPlanCatalog,monthlyNoticeWindow,monthlyNoticeItem} from './monthly-plan-catalog.mjs';
+import {monthlyPlanCatalog,monthlyNoticeWindow,monthlyNoticeItem,monthlyNoticeCursor,readMonthlyNoticeCursor} from './monthly-plan-catalog.mjs';
 import {catalog as c6Catalog} from './c6/catalog.mjs';
 import {runC6Mock} from './c6/mock.mjs';
 import {c6DocumentFeeExample,compareSyntheticFeeRows} from './c6/fees.mjs';
@@ -180,9 +180,10 @@ export function makeServer({store,token,tokens,webhookKey,reportKey,adjustmentKe
       if(m==='GET'&&p==='/v1/monthly-notice-preview'){
         if(!['admin','auditor'].includes(role))return denied(res);
         const q=Object.fromEntries(url.searchParams);if(Object.keys(q).length!==[...url.searchParams].length||Object.keys(q).some(k=>!['leadDays','after','limit','partnerId'].includes(k)))throw new InputError('Filtro inválido');
-        let window;try{window=monthlyNoticeWindow(q.leadDays);}catch{throw new InputError('Janela inválida');}
-        const page=await store.queryC6Subscriptions({after:q.after??'',partnerId:q.partnerId??'',limit:q.limit??'25',dueFrom:window.dueFrom,dueTo:window.dueTo});
-        return send(res,200,{...window,items:page.items.map(monthlyNoticeItem),next:page.next,bankAuthenticated:false});
+        let window,after='';const partnerId=q.partnerId??'';
+        try{window=monthlyNoticeWindow(q.leadDays);if(q.after)after=readMonthlyNoticeCursor(q.after,window,partnerId);}catch{throw new InputError('Janela ou cursor inválido; reinicie a consulta');}
+        const page=await store.queryC6Subscriptions({after,partnerId,limit:q.limit??'25',dueFrom:window.dueFrom,dueTo:window.dueTo},window.dueFrom);
+        return send(res,200,{...window,items:page.items.map(monthlyNoticeItem),next:page.next?monthlyNoticeCursor(page.next,window,partnerId):null,bankAuthenticated:false});
       }
       if(m==='GET'&&p==='/v1/monthly-plans')return ['admin','auditor'].includes(role)?send(res,200,monthlyPlanCatalog()):denied(res);
       if(m==='GET'&&p==='/v1/providers/c6bank/readiness')return ['admin','auditor'].includes(role)?send(res,200,{...c6Readiness(),mockHistory:await store.c6AttemptSummary()}):denied(res);

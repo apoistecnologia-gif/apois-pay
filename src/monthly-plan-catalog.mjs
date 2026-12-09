@@ -17,3 +17,14 @@ export function monthlyNoticeWindow(leadDays,today=new Date().toISOString().slic
 export function monthlyNoticeItem(row){const assessment=row.duePreview.assessment;
  return {reference:row.reference,partnerId:row.partnerId,period:row.period,dueDate:row.dueDate,daysUntilDue:row.duePreview.daysUntilDue,classification:assessment==='manual_review'?'review_only':assessment==='receipt_observed_simulated'?'receipt_observed_no_notice':'candidate_preview',scheduled:false,delivered:false,bankAuthenticated:false};
 }
+
+export function monthlyNoticeCursor(reference,window,partnerId=''){
+ if(typeof reference!=='string'||!/^hml-[A-Za-z0-9_-]{1,100}$/.test(reference))throw Error('Cursor inválido');
+ return Buffer.from(JSON.stringify([reference,window.dueFrom,window.leadDays,partnerId]),'utf8').toString('base64url');
+}
+export function readMonthlyNoticeCursor(cursor,window,partnerId=''){
+ if(typeof cursor!=='string'||cursor.length>512||! /^[A-Za-z0-9_-]+$/.test(cursor))throw Error('Cursor inválido');
+ const decoded=Buffer.from(cursor,'base64url');if(decoded.toString('base64url')!==cursor)throw Error('Cursor inválido');
+ const v=JSON.parse(decoded.toString('utf8'));if(!Array.isArray(v)||v.length!==4||v[1]!==window.dueFrom||v[2]!==window.leadDays||v[3]!==partnerId||monthlyNoticeCursor(v[0],window,partnerId)!==cursor)throw Error('Consulta alterada ou vencida');
+ return v[0];
+}
