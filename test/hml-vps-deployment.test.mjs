@@ -28,7 +28,7 @@ test('installer pins source, verifies official Node 24 checksum and keeps paymen
  assert.doesNotMatch(installer,/systemctl\s+(?:restart|reload)\s+nginx|ufw\s|iptables\s|APOIS_PAY_MERCADOPAGO_TEST_WEBHOOK_ENABLED=true/);
 });
 test('deployment documentation forbids public route and production activation in this phase',()=>{
- assert.match(docs,/loopback/i);
+ assert.match(docs,/127\.0\.0\.1:3215/);
  assert.match(docs,/Não ativar Webhooks Mercado Pago|webhook.*disabled/i);
  assert.match(docs,/Nginx/i);
  assert.match(docs,/Produção permanece bloqueada|no production/i);

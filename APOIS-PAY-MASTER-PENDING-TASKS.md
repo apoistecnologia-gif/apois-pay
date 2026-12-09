@@ -447,3 +447,6 @@ O proprietário autorizou expressamente instalar Node.js 24 LTS e preparar servi
 
 ### 72-A. Revisão do instalador e pin de código
 Artefatos iniciais commit 53c0f2a6655609aa46b8840d3ce43568a8cd3054: script Node24 + SHA256, unit systemd, documentação e teste estático. Revisão detectou asserções documentais que precisavam corresponder à redação portuguesa; corrigidas. APP_COMMIT fixado ao commit 53c0f2... (que contém o código e a unit). Adicionado `bash -n scripts/install-hml-vps.sh` à matriz CI. Nenhuma instalação executada ainda; aguardar CI completa. O instalador gera credenciais aleatórias e não as imprime; o arquivo bootstrap root-only deve ser lido e apagado pelo proprietário após guardar TOTP/token.
+
+### 72-B. Primeira CI dos artefatos e correção
+Runs 48399341811 (push) e 48399326607 (PR) falharam somente no novo teste documental: o teste exigia a palavra literal loopback, mas a documentação descrevia o endereço 127.0.0.1:3215. Node22/24 reportaram essa única falha; PostgreSQL e browser passaram. O instalador ainda não foi executado. Corrigida a asserção para verificar o endereço loopback efetivo, sem alterar código do aplicativo ou comportamento do serviço. Nova CI pendente.
