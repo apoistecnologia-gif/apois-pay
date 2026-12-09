@@ -95,5 +95,5 @@ GRANT SELECT,INSERT ON ride_direct_pix TO apois_pay_runtime;
 GRANT UPDATE(driver_id,pix_key,pix_key_version,pix_key_owner_id,txid,br_code,ride_status,payment_status,version,updated_at,data)
   ON ride_direct_pix TO apois_pay_runtime;
 GRANT SELECT,INSERT ON ride_direct_pix_events TO apois_pay_runtime;
-GRANT USAGE,SELECT ON SEQUENCE ride_direct_pix_events_seq TO apois_pay_runtime;
+GRANT USAGE,SELECT ON SEQUENCE ride_direct_pix_events_seq_seq TO apois_pay_runtime;
 COMMIT;

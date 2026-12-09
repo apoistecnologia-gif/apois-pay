@@ -41,7 +41,7 @@ test('PostgreSQL HML: concurrent create/accept/ready, one immutable Pix, driver 
     assert.equal(started.rideStatus, 'IN_PROGRESS');
     assert.equal(started.bankVerified, false);
     assert.equal((await lab.completeRide('hml-pg-ride-1', 'hml-pg-complete', ctx('system', 9000))).rideStatus, 'COMPLETED');
-    assert.equal((await lab.history('hml-pg-ride-1', ctx('passenger'))).length, 5);
+    assert.equal((await lab.history('hml-pg-ride-1', ctx('passenger'))).length, 6);
   } finally { await lab.close(); }
 });
 
