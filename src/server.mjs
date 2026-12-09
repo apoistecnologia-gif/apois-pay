@@ -193,7 +193,11 @@ export function makeServer({store,token,tokens,webhookKey,reportKey,adjustmentKe
         return send(res,200,await store.recordC6Attempt(input,await runC6Mock(input.code)));
       }
       if(m==='GET'&&p==='/v1/providers/c6bank/history')return ['admin','auditor'].includes(role)?send(res,200,{items:await store.listC6Attempts(Number(url.searchParams.get('after')??0)),mode:'simulation_only'}):denied(res);
-      if(m==='GET'&&p==='/v1/providers/c6bank/subscriptions')return ['admin','auditor'].includes(role)?send(res,200,{items:await store.listC6Subscriptions(url.searchParams.get('after')??''),mode:'simulation_only'}):denied(res);
+      if(m==='GET'&&(p==='/v1/providers/c6bank/subscriptions'||/^\/v1\/providers\/c6bank\/subscriptions\/hml-[A-Za-z0-9_-]{1,100}\/history$/.test(p))){
+        if(!['admin','auditor'].includes(role))return denied(res);
+        const query=Object.fromEntries(url.searchParams);if(Object.keys(query).length!==[...url.searchParams].length)throw new InputError('Filtro duplicado');
+        return send(res,200,p.endsWith('/history')?await store.getC6SubscriptionHistory(p.split('/').at(-2),query):await store.queryC6Subscriptions(query));
+      }
       if(m==='POST'&&['/v1/providers/c6bank/subscriptions','/v1/providers/c6bank/subscriptions/consent','/v1/providers/c6bank/subscriptions/receipt','/v1/providers/c6bank/subscriptions/renew'].includes(p)){
         if(role!=='admin'||!operator)return denied(res);
         const input=await body(req);

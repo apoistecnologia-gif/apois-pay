@@ -51,3 +51,8 @@ export function eventReplay(row,input,type,Conflict){
  if(row.reference!==input.reference||row.event_type!==type||(type==='consent'?row.consent!==input.consent:row.e2e_id!==input.e2eId||Number(row.amount_cents)!==input.amountCents))throw new Conflict('Evento fictício conflitante');
  return true;
 }
+
+export function monthlyQuery(q={}){if(Object.keys(q).some(k=>!['after','partnerId','period','limit'].includes(k)))fail('Filtro inválido');const {after='',partnerId='',period='',limit='100'}=q;if(after)localId(after);if(partnerId)localId(partnerId);if(period&&!/^\d{4}-(0[1-9]|1[0-2])$/.test(period))fail('Competência inválida');if(!/^(?:[1-9]|[1-9][0-9]|100)$/.test(String(limit)))fail('Limite inválido');return {after,partnerId,period,limit:Number(limit)};}
+export function monthlyHistoryQuery(q={}){if(Object.keys(q).some(k=>!['after','limit'].includes(k)))fail('Filtro inválido');const after=Number(q.after??0);cursorInput(after);if(!/^(?:0|[1-9][0-9]*)$/.test(String(q.after??0)))fail('Cursor inválido');const limit=monthlyQuery({limit:q.limit??'25'}).limit;return {after,limit};}
+export function monthlyHistoryView(e){return {seq:Number(e.seq),eventId:e.event_id,type:e.event_type,consent:e.consent??null,amountCents:e.amount_cents===null?null:Number(e.amount_cents),at:new Date(e.created_at).toISOString(),mode:'simulation_only',bankAuthenticated:false};}
+export function monthlyPage(rows,limit,key){return {items:rows.slice(0,limit),next:rows.length>limit?rows[limit-1][key]:null,mode:'simulation_only',bankAuthenticated:false};}

@@ -12,7 +12,7 @@ import {tariffProfile,profileKey} from './tariff-catalog.mjs';
 import {financialProfile,checkProfileTransition,checkEligibility,profileView} from './recipient-finance.mjs';
 import {reviewInput,reviewView} from './review-center.mjs';
 import {currentActor} from './audit-context.mjs';
-import {attemptInput,mockRecord,attemptView,cursorInput,subscriptionInput,consentInput,receiptInput,subscriptionView,eventReplay,localId,renewalInput,assertRenewal} from './c6/journal.mjs';
+import {attemptInput,mockRecord,attemptView,cursorInput,subscriptionInput,consentInput,receiptInput,subscriptionView,eventReplay,localId,renewalInput,assertRenewal,monthlyQuery,monthlyHistoryQuery,monthlyHistoryView,monthlyPage} from './c6/journal.mjs';
 const hash=x=>createHash('sha256').update(JSON.stringify(x)).digest('hex');
 const roles=new Set(['driver','merchant','courier','platform']);
 const row=async(c,sql,args=[])=> (await c.query(sql,args)).rows[0];
@@ -118,6 +118,8 @@ export async function openPostgresStore({password,port=55432,requireFinancialPro
     recordC6Consent(input){return event(consentInput(input),'consent');},
     recordC6Receipt(input){return event(receiptInput(input),'receipt');},
     getC6Subscription(id){return tx(c=>view(c,localId(id)),{snapshot:true});},
+    queryC6Subscriptions(q={}){const p=monthlyQuery(q);return tx(async c=>monthlyPage(await Promise.all((await c.query("SELECT reference FROM c6_subscriptions WHERE reference>$1 AND ($2='' OR partner_id=$2) AND ($3='' OR period=$3) ORDER BY reference LIMIT $4",[p.after,p.partnerId,p.period,p.limit+1])).rows.map(r=>view(c,r.reference))),p.limit,'reference'),{snapshot:true});},
+    getC6SubscriptionHistory(id,q={}){localId(id);const p=monthlyHistoryQuery(q);return tx(async c=>{const subscription=await view(c,id);return {subscription,...monthlyPage((await c.query('SELECT * FROM c6_subscription_events WHERE reference=$1 AND seq>$2 ORDER BY seq LIMIT $3',[id,p.after,p.limit+1])).rows.map(monthlyHistoryView),p.limit,'seq')};},{snapshot:true});},
     listC6Subscriptions(after=''){if(after!=='')localId(after);return tx(async c=>Promise.all((await c.query('SELECT reference FROM c6_subscriptions WHERE reference>$1 ORDER BY reference LIMIT 100',[after])).rows.map(r=>view(c,r.reference))),{snapshot:true});},
     consumeOperatorStep(id,step){
       if(!/^hml-op-[A-Za-z0-9_-]{1,64}$/.test(id)||!Number.isSafeInteger(step)||step<0)fail('Operador inválido');

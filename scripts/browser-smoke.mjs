@@ -134,6 +134,12 @@ try{
   await evaluate("[...document.querySelectorAll('#c6Subscriptions tr')].find(r=>r.textContent.includes('hml-browser-new')).querySelector('button:last-child').click();document.getElementById('subE2e').value='hml-browser-receipt';document.getElementById('subReceipt').click();document.getElementById('confirmAction').click();true");
   await until(()=>evaluate("[...document.querySelectorAll('#c6Subscriptions tr')].find(r=>r.textContent.includes('hml-browser-new')).textContent.includes('Correspondente simulado')"));
   assert.equal(store.getC6Subscription(monthly.reference).status,'matched_simulated');assert.equal(store.getC6Subscription(monthly.reference).settled,false);assert.equal(store.monitoring().byKind.subscription.count,0);
+  await evaluate("document.getElementById('subFilterPartner').value='hml-browser-new';document.getElementById('subFilterApply').click();true");await until(()=>evaluate("document.getElementById('c6Subscriptions').children.length===1"));
+  await evaluate("[...document.querySelectorAll('#c6Subscriptions button')].find(b=>b.textContent==='Histórico').click();true");await until(()=>evaluate("document.getElementById('subHistoryRows').children.length===2"));
+  await evaluate("[...document.querySelectorAll('#c6Subscriptions button')].find(b=>b.textContent==='Renovar').click();document.getElementById('subRenewAmount').value='15,00';document.getElementById('subRenewDue').value='2027-01-20';document.getElementById('subRenew').click();true");assert.ok(await evaluate("document.getElementById('actionDescription').textContent.includes('2027-01')"));
+  await evaluate("document.getElementById('confirmAction').click();true");await until(()=>evaluate("document.getElementById('c6Subscriptions').children.length===2"));assert.ok(store.listC6Subscriptions().some(x=>x.previousReference===monthly.reference&&x.amountCents===1500&&x.consent==='pending'));
+  await capture('14-mensalidades-renovacao');await evaluate("document.getElementById('subFilterClear').click();true");await until(()=>evaluate("document.getElementById('c6Subscriptions').children.length===3"));
+  console.log('PASS monthly browser: partner filter, history and confirmed renewal.');
   await evaluate('window.scrollTo(0,0);true');await capture('04-administrador-desktop',true);
   await evaluate("document.getElementById('subscriptionsPanel').scrollIntoView();true");await capture('07-mensalidades-desktop');
   await evaluate("document.querySelector('#recipientRows button').click();true");
