@@ -46,7 +46,7 @@ test('ingress validates media type, content encoding, duplicate framing headers 
   assert.equal((await send(h,e,{rawHeaders:[...e.rawHeaders,'Content-Encoding','gzip']})).status,415);
   assert.equal((await send(h,e,{rawHeaders:[...e.rawHeaders,'Content-Length',String(e.raw.length)]})).status,400);
   assert.equal((await send(h,e,{rawHeaders:e.rawHeaders.map((v,i)=>i===3?String(e.raw.length+1):v)})).status,400);
-  assert.equal((await send(h,e,{rawHeaders:e.rawHeaders.filter((_,i)=>i!==3&&i!==4)})).status,411);
+  assert.equal((await send(h,e,{rawHeaders:e.rawHeaders.filter((_,i)=>i!==2&&i!==3)})).status,411);
  }finally{store.close();}
 });
 test('ingress rejects declared and streamed oversize bodies before persistence',async()=>{
