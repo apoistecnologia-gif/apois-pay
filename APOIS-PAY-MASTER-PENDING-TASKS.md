@@ -397,3 +397,6 @@ HEAD 952cb8c04e0403cf3d8d86cb36ee204e55a7cddb: CI 48354811992 aprovada 4/4 (Node
 
 ## 70. Validação de formato do segredo de Webhook — 09/12/2026
 Hardening adicional: hmlConfig e makeServer agora exigem segredo MP HML entre 32 e 512 caracteres ASCII imprimíveis, exatamente como o verificador HMAC aceita; impede configuração que inicializaria mas rejeitaria todas as notificações. Teste de caracteres não ASCII adicionado. CI pendente. Nenhuma credencial real foi fornecida/configurada; route opt-in continua disabled e servidor loopback.
+
+### 70-A. Resultado CI final
+CI 48355317895 aprovada 4/4: Node22 148486784883, Node24 148486785145, PostgreSQL 148486785195, browser 148486784419. Node22/24: 206 testes, 184 pass, 22 skips condicionais, zero fail. Teste de segredo ASCII inválido aprovado. Main d71beeca7263568b597a1d4262c9b6c17207e401 intacta, PR1 draft, repositório público. Rota continua disabled, sem segredo, endpoint externo, DNS, TLS, proxy, deploy, cobrança ou produção.
