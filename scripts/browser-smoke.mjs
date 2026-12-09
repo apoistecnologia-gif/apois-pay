@@ -141,6 +141,7 @@ try{
   await evaluate("document.getElementById('confirmAction').click();true");await until(()=>evaluate("document.getElementById('c6Subscriptions').children.length===2"));assert.ok(store.listC6Subscriptions().some(x=>x.previousReference===monthly.reference&&x.amountCents===1500&&x.consent==='pending'));
   await capture('14-mensalidades-renovacao');await evaluate("document.getElementById('subFilterClear').click();true");await until(()=>evaluate("document.getElementById('c6Subscriptions').children.length===3"));
   console.log('PASS monthly browser: partner filter, history and confirmed renewal.');
+  await evaluate("document.getElementById('noticeLead').value='7';document.getElementById('noticePreview').click();true");await until(()=>evaluate("document.getElementById('noticeStatus').textContent.includes('nenhum envio')"));assert.ok(await evaluate("document.getElementById('noticeStatus').textContent.includes('UTC')"));
   await evaluate('window.scrollTo(0,0);true');await capture('04-administrador-desktop',true);
   await evaluate("document.getElementById('subscriptionsPanel').scrollIntoView();true");await capture('07-mensalidades-desktop');
   await evaluate("document.querySelector('#recipientRows button').click();true");

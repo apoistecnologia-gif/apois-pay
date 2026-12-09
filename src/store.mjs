@@ -103,7 +103,7 @@ CREATE TRIGGER IF NOT EXISTS c6_subscription_events_no_delete BEFORE DELETE ON c
     recordC6Consent(input){return event(consentInput(input),'consent');},
     recordC6Receipt(input){return event(receiptInput(input),'receipt');},
     getC6Subscription(id){return view(localId(id));},
-    queryC6Subscriptions(q={}){const p=monthlyQuery(q);return tx(()=>monthlyPage(db.prepare("SELECT reference FROM c6_subscriptions WHERE reference>? AND (?='' OR partner_id=?) AND (?='' OR period=?) ORDER BY reference LIMIT ?").all(p.after,p.partnerId,p.partnerId,p.period,p.period,p.limit+1).map(r=>view(r.reference)),p.limit,'reference'));},
+    queryC6Subscriptions(q={}){const p=monthlyQuery(q);return tx(()=>monthlyPage(db.prepare("SELECT reference FROM c6_subscriptions WHERE reference>? AND (?='' OR partner_id=?) AND (?='' OR period=?) AND (?='' OR due_date>=?) AND (?='' OR due_date<=?) ORDER BY reference LIMIT ?").all(p.after,p.partnerId,p.partnerId,p.period,p.period,p.dueFrom,p.dueFrom,p.dueTo,p.dueTo,p.limit+1).map(r=>view(r.reference)),p.limit,'reference'));},
     getC6SubscriptionHistory(id,q={}){localId(id);const p=monthlyHistoryQuery(q);return tx(()=>{const subscription=view(id);return {subscription,...monthlyPage(db.prepare('SELECT * FROM c6_subscription_events WHERE reference=? AND seq>? ORDER BY seq LIMIT ?').all(id,p.after,p.limit+1).map(monthlyHistoryView),p.limit,'seq')};});},
     listC6Subscriptions(after=''){if(after!=='')localId(after);return db.prepare('SELECT reference FROM c6_subscriptions WHERE reference>? ORDER BY reference LIMIT 100').all(after).map(r=>view(r.reference));},
     consumeOperatorStep(id,step){
