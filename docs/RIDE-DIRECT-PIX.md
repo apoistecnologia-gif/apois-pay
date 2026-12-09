@@ -43,3 +43,7 @@ A devolução é registrada como declaração do motorista e reconhecimento do p
 6. Definir suporte, tratamento de pagamentos tardios/duplicados, exceções, revisão e devolução operacional antes de produção.
 
 Nenhuma etapa deste laboratório representa homologação bancária, confirmação de pagamento ou autorização de produção.
+
+
+## Persistência PostgreSQL HML — rodada seguinte
+O adaptador PG e a migration 022 espelham o contrato SQLite em banco PostgreSQL descartável, com lock por corrida, idempotência, eventos append-only e guardas de snapshot. Só considerar aprovado após CI Node 22/24, PostgreSQL, concorrência, ACL e backup/restore. Nenhuma integração bancária ou de aplicativo é habilitada.

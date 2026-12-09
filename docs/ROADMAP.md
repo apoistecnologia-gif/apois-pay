@@ -79,3 +79,9 @@ Não alterar apps ativos nesta rodada. Implementação e homologação física p
 - Tarifa e destinatário são snapshots imutáveis; TXID idempotente; sem custódia, comissão, PSP, banco ou integração aos apps. BR Code sintético .invalid, estático, não pagável; QR visual ainda não implementado.
 - Cancelamento depois da emissão preserva o risco de QR copiado e exige revisão; não reatribui o mesmo pedido nem reemite. Compensação segue trilho separado e HML.
 - Próximos: CI, PostgreSQL HML/concorrência/backup, vetores oficiais de BR Code, chave real por validação autorizada, integração Motorista e homologação física; Cliente somente depois.
+
+
+## Persistência PostgreSQL HML do Pix direto (09/12/2026)
+- Migration 022 e adaptador PostgreSQL descartável planejados para reproduzir o contrato SQLite: criação idempotente, aceite, disponibilidade, um Pix, declarações, PIN, cancelamento/revisão/devolução.
+- Row lock por corrida, unicidade de ride/request/TXID/evento, snapshots de tarifa/destinatário imutáveis, eventos append-only e vínculo transacional evento/versão. Nenhuma rede bancária, chave real ou integração de app.
+- Homologar CI Node 22/24, PostgreSQL, concorrência, ACL, backup/restore antes de considerar o gate concluído.
