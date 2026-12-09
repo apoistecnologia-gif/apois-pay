@@ -1,4 +1,5 @@
-# Rascunho — NÃO ENVIADO
+# Consulta técnica — ENVIADA em 08/12/2026
+Registro: envio confirmado; resposta ainda pendente na consulta desta sessão. Texto encaminhado preservado abaixo.
 Para: homologacaoapi@c6bank.com
 Assunto: APOIS PAY — esclarecimentos técnicos para homologação Pix e Pix Automático
 
@@ -24,4 +25,6 @@ Atenciosamente,
 APOIS TECNOLOGIA E MOBILIDADE LTDA
 Equipe APOIS PAY
 
-Nota interna: confirmar destinatário e identidade do responsável, validar escopo e revisar eventual anexo. Não incluir token, certificado, chave, CPF/CNPJ de terceiros, extrato bruto ou QR Code. Não enviar sem autorização expressa. Não anexar matriz interna com links privados automaticamente.
+Nota interna histórica (não enviada): confirmar destinatário e identidade do responsável, validar escopo e revisar eventual anexo. Não incluir token, certificado, chave, CPF/CNPJ de terceiros, extrato bruto ou QR Code. Não enviar sem autorização expressa. Não anexar matriz interna com links privados automaticamente.
+
+Não reenviar automaticamente. Nenhuma autorização de operação financeira decorre deste envio.
