@@ -1,0 +1,8 @@
+{
+  "mode": "simulation_only",
+  "fixture": "hml-c6-anchor-cas-20261208",
+  "seq": 0,
+  "phase": "PREPARED",
+  "networkAllowed": false,
+  "bankAuthenticated": false
+}
