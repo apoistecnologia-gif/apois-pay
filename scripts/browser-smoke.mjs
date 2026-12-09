@@ -156,8 +156,10 @@ try{
   await evaluate("[...document.querySelectorAll('#reviewRows button')].find(b=>b.textContent==='Registrar ciência').click();document.getElementById('confirmAction').click();true");
   await until(()=>evaluate("document.getElementById('reviewRows').innerText.includes('Ciência registrada')"));
   assert.equal(store.getFinancial(operation.id).state,'failed');
-  assert.equal(store.listAudit().find(x=>x.action==='review.acknowledged').actor,admin.id);
-  assert.equal(store.listAudit().find(x=>x.action==='recipient.finance_suspended').actor,admin.id);
+  const auditEntries=[];let auditAfter=0;
+  for(let page=0;page<10;page++){const rows=store.listAudit(auditAfter);auditEntries.push(...rows);if(rows.length<100)break;auditAfter=rows.at(-1).seq;}
+  assert.equal(auditEntries.find(x=>x.action==='review.acknowledged')?.actor,admin.id);
+  assert.equal(auditEntries.find(x=>x.action==='recipient.finance_suspended')?.actor,admin.id);
   await evaluate("document.getElementById('disconnect').click();true");
   assert.equal(errors.length,0);
   console.log('PASS browser: Chromium 1280px e 390px, MFA individual, auditor somente leitura, confirmação/cancelamento, suspensão, ciência, auditoria, CSV e logout; sem exceções JS ou overflow horizontal da página.');

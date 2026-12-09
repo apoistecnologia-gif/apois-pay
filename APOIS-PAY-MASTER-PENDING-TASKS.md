@@ -197,3 +197,6 @@ Proprietário solicitou nova tentativa. CI 48202902336 tentativa 2 concluída 4/
 
 ## 29. Continuidade de paginação e data de consulta — 08/12/2026
 Baseline eb108c2c6b9b0d383904a0a06369e1ad40dba576, CI48202902336 tentativa2 4/4 reconfirmada. Candidato: cursor de previsão codificado e validado por janela/dia UTC/parceiro, recusa após mudança de data ou filtro; não é assinatura, credencial ou snapshot de eventos. Referência/dia de classificação único por página nos stores SQLite e PG, interface limpa resultados obsoletos; teste HTTP de segunda página e cursor incompatível, PG data explícita e Chromium com 26 fixtures e botão Mais registros. Nenhuma política de prazo aprovada, envio ou bloqueio; registros podem mudar entre consultas, não há snapshot transacional entre páginas. CI pendente. Não altera seção23 bloqueada, C6 ou apps. Sem custo adicional contratado.
+
+### 29-A. Correção da regressão de fixture
+CI 48204990748: Node22/24 passaram, novo teste Chromium de duas páginas PASS; depois falha na asserção antiga de autoria da auditoria (linha159), pois listAudit retorna apenas primeiros 100 e 26 novos cadastros ampliaram o volume. Ajuste do teste: consultar páginas da auditoria até fim, limitado a 10 páginas, preservando a asserção de ator; sem alteração da API nem omissão de teste. Nova CI pendente.
