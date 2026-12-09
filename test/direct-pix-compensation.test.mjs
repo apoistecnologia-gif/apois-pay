@@ -57,3 +57,13 @@ test('dispute, timeout, independent review, no automatic debt or bank proof',()=
  }finally{a.close();}
  assert.throws(()=>openCompensationLab({mode:'production'}));assert.throws(()=>syntheticBrCode({key:'real@gmail.com',txid:'TEST',amountCents:100}));
 });
+
+test('canonical retry and frozen review policy across reopening',()=>{const dir=mkdtempSync(join(tmpdir(),'apois-policy-')),path=join(dir,'state.sqlite');let a;try{
+ a=openCompensationLab({mode:'simulation_only',path,policy:{...defaultPolicy,reviewMs:5000}});const s=snap();const first=a.issue(s,ctx('system'));a.close();
+ a=openCompensationLab({mode:'simulation_only',path,policy:{...defaultPolicy,version:'hml-v2',reviewMs:10000,capCents:50}});
+ const reordered=Object.fromEntries(Object.entries(s).reverse());reordered.evidence=Object.fromEntries(Object.entries(s.evidence).reverse());
+ assert.deepEqual(a.issue(reordered,ctx('system')),first);assert.equal(first.policySnapshot.reviewMs,5000);
+ const e={eventId:'hml-policy-dispute',type:'DISPUTE'},v=a.event(s.rideId,e,ctx('passenger',240001));assert.equal(v.reviewDueAt,245001);
+ assert.deepEqual(a.event(s.rideId,{type:e.type,eventId:e.eventId},ctx('passenger',240002)),v);
+ assert.throws(()=>a.issue({...s,fareCents:100},ctx('system')));
+ }finally{a?.close();rmSync(dir,{recursive:true,force:true});}});

@@ -111,6 +111,16 @@ async function scenario(store,tag){
   assert.equal((await post('hml-reviewer','REVIEW_WAIVE','close',{decisionId:close})).status,200);
   assert.ok(!(await req(admin+'?review=charge','hml-auditor')).data.items.some(x=>x.rideId===ride));
   assert.ok((await req(admin+'?review=refund','hml-auditor')).data.items.some(x=>x.rideId===ride));
+  const closed=(await req(detail,'hml-auditor')).data,reviewPath=detail+'/refund-reviews';
+  const rr={reviewId:'hml-refund-review-'+tag,refundRef:refund.refundRef,caseVersion:closed.caseVersion,outcome:'DECLARATIONS_REVIEWED',reasonCode:'DECLARATIONS_MATCH'};
+  assert.equal((await req(reviewPath,'hml-auditor',rr)).status,403);
+  assert.equal((await req(reviewPath,'hml-reviewer',{...rr,caseVersion:rr.caseVersion-1})).status,409);
+  const reviewed=await req(reviewPath,'hml-reviewer',rr);assert.equal(reviewed.status,200);assert.equal(reviewed.data.transferExecuted,false);assert.equal(reviewed.data.bankVerified,false);
+  assert.deepEqual((await req(reviewPath,'hml-reviewer',rr)).data,reviewed.data);
+  assert.equal((await req(reviewPath,'hml-reviewer',{...rr,reviewId:'hml-review-conflict-'+tag})).status,409);
+  assert.equal((await req(reviewPath,'hml-auditor')).data.length,1);
+  assert.equal((await req(detail,'hml-auditor')).data.status,closed.status);
+  assert.equal((await req(detail,'hml-auditor')).data.caseVersion,closed.caseVersion);
   const html=await fetch(origin+'/hml/admin');assert.equal(html.status,200);assert.match(html.headers.get('content-security-policy'),/frame-ancestors 'none'/);assert.match(await html.text(),/Central de compensações/);
  }finally{await gateway.close();}
 }

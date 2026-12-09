@@ -4,12 +4,14 @@ import {createHash} from 'node:crypto';
 import {isReview,validateDecision,assertCurrentDecision,decisionContext,sameDecision} from './direct-compensation-decisions.mjs';
 import {adminAuth,pageOptions,page,caseView,eventView,decisionView,evidenceReference} from './direct-compensation-admin.mjs';
 import {auditRecord,inboxAuth,inboxOptions,inboxView} from './direct-compensation-audit.mjs';
+import {canonicalFingerprint,legacyFingerprint,fingerprintMatches,policySnapshot,reviewWindow} from './direct-compensation-policy.mjs';
+import {refundReviewInput,assertRefundReviewCurrent,refundReviewRequestMatches} from './direct-compensation-refund-review.mjs';
 import {openCompensationLab,defaultPolicy,validatedPolicy,applyCompensationTransition,syntheticBrCode} from './direct-pix-compensation.mjs';
 const check=(v,m)=>{if(!v)throw Error(m);};
 const id=v=>typeof v==='string'&&/^hml-[A-Za-z0-9_-]{1,80}$/.test(v);
 const hash=v=>createHash('sha256').update(JSON.stringify(v)).digest('hex');
 const safe=o=>{const {key,...rest}=o;return rest;};
-const table='apois_pay_hml.direct_compensations',events='apois_pay_hml.direct_compensation_events',decisions='apois_pay_hml.direct_compensation_decisions',consumptions='apois_pay_hml.direct_compensation_consumptions',audit='apois_pay_hml.direct_compensation_event_audit',receipts='apois_pay_hml.direct_compensation_notification_receipts';
+const table='apois_pay_hml.direct_compensations',events='apois_pay_hml.direct_compensation_events',decisions='apois_pay_hml.direct_compensation_decisions',consumptions='apois_pay_hml.direct_compensation_consumptions',audit='apois_pay_hml.direct_compensation_event_audit',receipts='apois_pay_hml.direct_compensation_notification_receipts',refundReviews='apois_pay_hml.direct_compensation_refund_reviews';
 export function openPgCompensationLab({mode,password,policy=defaultPolicy}={}){
  check(mode==='simulation_only'&&process.env.APOIS_PAY_PG_TEST==='1'&&typeof password==='string'&&password.length>0,'Somente PostgreSQL descartável HML');
  const p=validatedPolicy(policy),pool=new Pool({host:'127.0.0.1',port:55432,database:'apois_pay_hml',user:'apois_pay_app',password,max:4});
@@ -19,11 +21,16 @@ export function openPgCompensationLab({mode,password,policy=defaultPolicy}={}){
  return Object.freeze({
  close:()=>pool.end(),
  async issue(snapshot,ctx){
-  // Reuse exact SQLite fixture validation and calculation; ephemeral, no second persistent store.
-  const tmp=openCompensationLab({mode,policy:p});let o;try{o=tmp.issue(snapshot,ctx);}finally{tmp.close();}
-  const data={...o,key:o.amountCents?snapshot.key:null},fp=hash(snapshot);
-  return tx(async c=>{await c.query('INSERT INTO '+table+'(ride_id,passenger_id,driver_id,txid,fingerprint,amount_cents,data) VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT DO NOTHING',[o.rideId,o.passengerId,o.driverId,o.txid,fp,o.amountCents,JSON.stringify(data)]);
-   const row=(await c.query('SELECT fingerprint,data FROM '+table+' WHERE ride_id=$1 FOR UPDATE',[o.rideId])).rows[0];check(row&&row.fingerprint===fp,'Conflito de cancelamento ou TXID');return safe(row.data);});
+  check(ctx?.mode===mode&&ctx.role==='system'&&ctx.actorId==='hml-system'&&Number.isSafeInteger(ctx.now)&&ctx.now>=0&&snapshot.cancelledAt<=ctx.now,'Contexto inválido');
+  check(snapshot.key==null||typeof snapshot.key==='string'&&/^[a-z0-9._-]{1,35}@example\.invalid$/.test(snapshot.key),'Somente chave fictícia HML');
+  const fp=canonicalFingerprint(snapshot);
+  return tx(async c=>{
+   const existing=(await c.query('SELECT fingerprint,data FROM '+table+' WHERE ride_id=$1 FOR UPDATE',[snapshot.rideId])).rows[0];
+   if(existing){check(fingerprintMatches(existing.fingerprint,snapshot,!existing.data.policySnapshot),'Conflito de cancelamento');return safe(existing.data);}
+   const tmp=openCompensationLab({mode,policy:p});let o;try{o=tmp.issue(snapshot,ctx);}finally{tmp.close();}
+   const data={...o,key:o.amountCents?snapshot.key:null};
+   await c.query('INSERT INTO '+table+'(ride_id,passenger_id,driver_id,txid,fingerprint,amount_cents,data) VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT DO NOTHING',[o.rideId,o.passengerId,o.driverId,o.txid,fp,o.amountCents,JSON.stringify(data)]);
+   const row=(await c.query('SELECT fingerprint,data FROM '+table+' WHERE ride_id=$1 FOR UPDATE',[o.rideId])).rows[0];check(row&&fingerprintMatches(row.fingerprint,snapshot,!row.data.policySnapshot),'Conflito de cancelamento ou TXID');return safe(row.data);});
  },
  read:(ride,ctx)=>tx(async c=>{const o=await get(c,ride);authorize(o,ctx);return safe(o);}),
  payment:(ride,ctx)=>tx(async c=>{const o=await get(c,ride);authorize(o,ctx);check(ctx.role==='passenger'&&o.status==='PENDING','Pix indisponível');return {mode,amountCents:o.amountCents,txid:o.txid,brCode:syntheticBrCode(o),payable:false,bankVerified:false};}),
@@ -47,6 +54,14 @@ export function openPgCompensationLab({mode,password,policy=defaultPolicy}={}){
   await c.query('INSERT INTO '+receipts+' VALUES($1,$2,$3) ON CONFLICT DO NOTHING',[eventId,ctx.role,ctx.now]);
   return {eventId,readAt:Number((await c.query('SELECT read_at FROM '+receipts+' WHERE event_id=$1 AND recipient_role=$2',[eventId,ctx.role])).rows[0].read_at)};
  }),
+ refundReviews:(ride,ctx)=>tx(async c=>{adminAuth(ctx);await get(c,ride);return (await c.query('SELECT data FROM '+refundReviews+' WHERE ride_id=$1 ORDER BY case_version,review_id LIMIT 100',[ride])).rows.map(x=>x.data);}),
+ recordRefundReview:(ride,d,ctx)=>tx(async c=>{
+  const o=await get(c,ride,true);authorize(o,ctx);const v=refundReviewInput(o,d,ctx);
+  const old=(await c.query('SELECT data FROM '+refundReviews+' WHERE review_id=$1',[v.reviewId])).rows[0]?.data;
+  if(old)return refundReviewRequestMatches(old,d,ride,ctx);
+  assertRefundReviewCurrent(o,v,ctx);const record={...v,createdAt:ctx.now};
+  await c.query('INSERT INTO '+refundReviews+' VALUES($1,$2,$3,$4,$5)',[v.reviewId,ride,v.refundRef,v.caseVersion,JSON.stringify(record)]);return record;
+ }),
  recordDecision:(ride,d,ctx)=>tx(async c=>{
   const o=await get(c,ride,true);authorize(o,ctx);const v=validateDecision(ride,d,ctx,o);
   // Stable JSON ordering for equality independent of jsonb key ordering.
@@ -57,9 +72,9 @@ export function openPgCompensationLab({mode,password,policy=defaultPolicy}={}){
  }),
  event:(ride,event,ctx)=>tx(async c=>{
   const o=await get(c,ride,true);authorize(o,ctx);check(id(event?.eventId),'Evento inválido');
-  const fp=hash([ride,ctx.actorId,ctx.role,event]);
+  const input=[ride,ctx.actorId,ctx.role,event],fp=canonicalFingerprint(input);
   const prior=(await c.query('SELECT fingerprint,result FROM '+events+' WHERE event_id=$1',[event.eventId])).rows[0];
-  if(prior){check(prior.fingerprint===fp,'Conflito de idempotência');return prior.result;}
+  if(prior){check(prior.fingerprint===fp||prior.fingerprint===legacyFingerprint(input),'Conflito de idempotência');return prior.result;}
   const review=isReview(event.type);let effective=ctx;
   if(review){const d=(await c.query('SELECT data FROM '+decisions+' WHERE decision_id=$1',[event.decisionId])).rows[0]?.data;
    check(d&&!(await c.query('SELECT 1 FROM '+consumptions+' WHERE decision_id=$1',[event.decisionId])).rowCount,'Decisão ausente ou consumida');

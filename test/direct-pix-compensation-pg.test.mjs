@@ -24,3 +24,9 @@ test('PG compensation concurrent issue, replay, payment dispute, immutable benef
  }finally{c.release();await pool.end();}
  }finally{await a.close();}
 });
+
+test('PG frozen policy and canonical retry across reopen',{skip:!enabled},async()=>{const config={mode:'simulation_only',password:process.env.APOIS_PAY_HML_APP_PASSWORD};const {defaultPolicy}=await import('../lab/direct-pix-compensation.mjs');const s={...snap,rideId:'hml-pg-policy',evidence:{...snap.evidence,rideId:'hml-pg-policy'}};let a=openPgCompensationLab({...config,policy:{...defaultPolicy,reviewMs:5000}});try{
+ const first=await a.issue(s,ctx('system'));await a.close();a=openPgCompensationLab({...config,policy:{...defaultPolicy,version:'hml-v2',reviewMs:10000,capCents:50}});
+ const reversed=Object.fromEntries(Object.entries(s).reverse());reversed.evidence=Object.fromEntries(Object.entries(s.evidence).reverse());assert.deepEqual(await a.issue(reversed,ctx('system')),first);
+ const e={eventId:'hml-pg-policy-dispute',type:'DISPUTE'},v=await a.event(s.rideId,e,ctx('passenger',240001));assert.equal(v.reviewDueAt,245001);assert.deepEqual(await a.event(s.rideId,{type:e.type,eventId:e.eventId},ctx('passenger',240002)),v);
+ }finally{await a.close();}});

@@ -5,6 +5,8 @@ import {createHash} from 'node:crypto';
 import {isReview,validateDecision,assertCurrentDecision,decisionContext,sameDecision} from './direct-compensation-decisions.mjs';
 import {adminAuth,pageOptions,page,caseView,eventView,decisionView,evidenceReference} from './direct-compensation-admin.mjs';
 import {auditRecord,inboxAuth,inboxOptions,inboxView} from './direct-compensation-audit.mjs';
+import {canonicalFingerprint,legacyFingerprint,fingerprintMatches,policySnapshot,reviewWindow} from './direct-compensation-policy.mjs';
+import {refundReviewInput,assertRefundReviewCurrent,refundReviewRequestMatches} from './direct-compensation-refund-review.mjs';
 import {protocolTypes,applyProtocol,rememberOrdinaryPayment} from './direct-compensation-protocol.mjs';
 const check=(x,m)=>{if(!x)throw Error(m);};
 const id=x=>typeof x==='string'&&/^hml-[A-Za-z0-9_-]{1,80}$/.test(x);
@@ -15,7 +17,7 @@ const exemptions=new Set(['DRIVER_FAULT','PLATFORM_FAULT','SAFETY','FORCE_MAJEUR
 const hash=s=>createHash('sha256').update(s).digest('hex');
 export function validatedPolicy(p){
  check(p&&id(p.version)&&['graceMs','waitMs','centsPerKm','centsPerMinute','capCents','reviewMs'].every(k=>int(p[k],86400000))&&p.capCents<=100000&&p.reviewMs>0&&p.waitMs>0,'Política HML inválida');
- return Object.freeze({...p});
+ return Object.freeze(policySnapshot(p));
 }
 export function quoteCompensation(s,p=defaultPolicy){
  p=validatedPolicy(p);
@@ -88,6 +90,11 @@ export function openCompensationLab({mode,path=':memory:',policy=defaultPolicy}=
  OR EXISTS(SELECT 1 FROM json_each(OLD.data,'$.driverDisputes') p WHERE NOT EXISTS(SELECT 1 FROM json_each(NEW.data,'$.driverDisputes') n WHERE json(n.value)=json(p.value)))
  OR EXISTS(SELECT 1 FROM json_each(OLD.data,'$.refundClaims') p WHERE NOT EXISTS(SELECT 1 FROM json_each(NEW.data,'$.refundClaims') n WHERE json(json_remove(n.value,'$.acknowledgedAt'))=json(json_remove(p.value,'$.acknowledgedAt')) AND (json_extract(n.value,'$.acknowledgedAt') IS json_extract(p.value,'$.acknowledgedAt') OR (json_extract(p.value,'$.acknowledgedAt') IS NULL AND json_extract(n.value,'$.acknowledgedAt')>=json_extract(p.value,'$.declaredAt')))))
  ) BEGIN SELECT RAISE(ABORT,'version or audit mismatch'); END;`);
+ db.exec(`CREATE TABLE IF NOT EXISTS refund_reviews(review_id TEXT PRIMARY KEY,ride_id TEXT NOT NULL REFERENCES obligations(ride_id),refund_ref TEXT NOT NULL,case_version INTEGER NOT NULL,data TEXT NOT NULL,UNIQUE(ride_id,refund_ref,case_version));
+ CREATE TRIGGER IF NOT EXISTS refund_review_binding BEFORE INSERT ON refund_reviews WHEN NOT EXISTS(SELECT 1 FROM obligations o,json_each(o.data,'$.refundClaims') r WHERE o.ride_id=NEW.ride_id AND json_extract(o.data,'$.caseVersion')=NEW.case_version AND json_extract(r.value,'$.refundRef')=NEW.refund_ref AND json_extract(NEW.data,'$.createdAt')>=json_extract(o.data,'$.updatedAt') AND json_extract(NEW.data,'$.reviewId')=NEW.review_id AND json_extract(NEW.data,'$.rideId')=NEW.ride_id AND json_extract(NEW.data,'$.refundRef')=NEW.refund_ref AND json_extract(NEW.data,'$.caseVersion')=NEW.case_version AND json_extract(NEW.data,'$.actorId')='hml-reviewer' AND json_extract(NEW.data,'$.bankVerified')=0 AND json_extract(NEW.data,'$.transferExecuted')=0 AND json_extract(NEW.data,'$.outcome') IN ('DECLARATIONS_REVIEWED','NEEDS_EVIDENCE','CONTESTED') AND (json_extract(NEW.data,'$.outcome')<>'DECLARATIONS_REVIEWED' OR json_extract(r.value,'$.acknowledgedAt') IS NOT NULL)) BEGIN SELECT RAISE(ABORT,'refund review binding mismatch'); END;
+ CREATE TRIGGER IF NOT EXISTS refund_reviews_no_update BEFORE UPDATE ON refund_reviews BEGIN SELECT RAISE(ABORT,'append only'); END;
+ CREATE TRIGGER IF NOT EXISTS refund_reviews_no_delete BEFORE DELETE ON refund_reviews BEGIN SELECT RAISE(ABORT,'append only'); END;
+ CREATE TRIGGER IF NOT EXISTS comp_policy_immutable BEFORE UPDATE ON obligations WHEN json_extract(NEW.data,'$.policySnapshot') IS NOT json_extract(OLD.data,'$.policySnapshot') OR json_extract(NEW.data,'$.policyVersion') IS NOT json_extract(OLD.data,'$.policyVersion') BEGIN SELECT RAISE(ABORT,'immutable policy'); END;`);
  const get=rideId=>{const row=db.prepare('SELECT data FROM obligations WHERE ride_id=?').get(rideId);return row?JSON.parse(row.data):null;};
  const transaction=fn=>{db.exec('BEGIN IMMEDIATE');try{const result=fn();db.exec('COMMIT');return result;}catch(e){db.exec('ROLLBACK');throw e;}};
  const system=(ctx)=>check(ctx?.mode===mode&&ctx.role==='system'&&ctx.actorId==='hml-system'&&int(ctx.now),'Contexto HML inválido');
@@ -100,15 +107,16 @@ export function openCompensationLab({mode,path=':memory:',policy=defaultPolicy}=
   system(ctx);check(snapshot.cancelledAt<=ctx.now,'Cancelamento futuro');
   // Reject real key even on exempt or inconsistent snapshots, before any persistence.
   check(snapshot.key==null||typeof snapshot.key==='string'&&/^[a-z0-9._-]{1,35}@example\.invalid$/.test(snapshot.key),'Somente chave fictícia HML');
+  const fp=canonicalFingerprint(snapshot);
+  return transaction(()=>{
+   const old=db.prepare('SELECT snapshot_hash,data FROM obligations WHERE ride_id=?').get(snapshot.rideId);
+   if(old){const data=JSON.parse(old.data);check(fingerprintMatches(old.snapshot_hash,snapshot,!data.policySnapshot),'Conflito de cancelamento; revisão necessária');return publicView(data);}
   const q=quoteCompensation(snapshot,p);
   // A fixture snapshot must bind the destination to the original, verified driver.
   if(q.amountCents>0)check(id(snapshot.keyVersion)&&snapshot.keyOwnerId===snapshot.driverId&&snapshot.keyVerified===true&&/^[a-z0-9._-]{1,35}@example\.invalid$/.test(snapshot.key),'Destino não verificado HML');
-  const fp=hash(JSON.stringify(snapshot));
-  return transaction(()=>{
-   const old=db.prepare('SELECT snapshot_hash,data FROM obligations WHERE ride_id=?').get(snapshot.rideId);
-   if(old){check(old.snapshot_hash===fp,'Conflito de cancelamento; revisão necessária');return publicView(JSON.parse(old.data));}
+
    const txid='APOIS'+hash(snapshot.rideId).slice(0,20).toUpperCase();
-   const o={mode,rideId:snapshot.rideId,passengerId:snapshot.passengerId,driverId:snapshot.driverId,txid,amountCents:q.amountCents,reason:q.reason,policyVersion:p.version,key:q.amountCents?snapshot.key:null,keyVersion:q.amountCents?snapshot.keyVersion:null,status:q.amountCents?'PENDING':q.reason==='PAYMENT_REVIEW'?'REVIEW_REQUIRED':'WAIVED',custody:false,bankVerified:false,commissionCents:0,createdAt:ctx.now,updatedAt:ctx.now,reviewDueAt:null,paymentEverReported:false,caseVersion:0,evidenceRef:evidenceReference(snapshot)};
+   const o={mode,rideId:snapshot.rideId,passengerId:snapshot.passengerId,driverId:snapshot.driverId,txid,amountCents:q.amountCents,reason:q.reason,policyVersion:p.version,policySnapshot:policySnapshot(p),key:q.amountCents?snapshot.key:null,keyVersion:q.amountCents?snapshot.keyVersion:null,status:q.amountCents?'PENDING':q.reason==='PAYMENT_REVIEW'?'REVIEW_REQUIRED':'WAIVED',custody:false,bankVerified:false,commissionCents:0,createdAt:ctx.now,updatedAt:ctx.now,reviewDueAt:null,paymentEverReported:false,caseVersion:0,evidenceRef:evidenceReference(snapshot)};
    db.prepare('INSERT INTO obligations VALUES (?,?,?,?,?,?)').run(o.rideId,o.passengerId,o.driverId,txid,fp,JSON.stringify(o));return publicView(o);
   });
  },
@@ -142,6 +150,14 @@ export function openCompensationLab({mode,path=':memory:',policy=defaultPolicy}=
   db.prepare('INSERT INTO notification_receipts VALUES (?,?,?) ON CONFLICT DO NOTHING').run(eventId,ctx.role,ctx.now);
   return {eventId,readAt:db.prepare('SELECT read_at FROM notification_receipts WHERE event_id=? AND recipient_role=?').get(eventId,ctx.role).read_at};
  });},
+ refundReviews(ride,ctx){adminAuth(ctx);check(get(ride),'Não encontrado');return db.prepare('SELECT data FROM refund_reviews WHERE ride_id=? ORDER BY case_version,review_id LIMIT 100').all(ride).map(x=>JSON.parse(x.data));},
+ recordRefundReview(ride,d,ctx){return transaction(()=>{
+  const o=get(ride);check(o,'Não encontrado');authorize(ctx,o);const v=refundReviewInput(o,d,ctx);
+  const old=db.prepare('SELECT data FROM refund_reviews WHERE review_id=?').get(v.reviewId);
+  if(old)return refundReviewRequestMatches(JSON.parse(old.data),d,ride,ctx);
+  assertRefundReviewCurrent(o,v,ctx);const record={...v,createdAt:ctx.now};
+  db.prepare('INSERT INTO refund_reviews VALUES(?,?,?,?,?)').run(v.reviewId,ride,v.refundRef,v.caseVersion,JSON.stringify(record));return record;
+ });},
  recordDecision(rideId,d,ctx){return transaction(()=>{
    const o=get(rideId);check(o,'Não encontrado');authorize(ctx,o);
    const v=validateDecision(rideId,d,ctx,o);
@@ -153,9 +169,9 @@ export function openCompensationLab({mode,path=':memory:',policy=defaultPolicy}=
  event(rideId,event,ctx){
   return transaction(()=>{
    const o=get(rideId);check(o,'Não encontrado');authorize(ctx,o);check(id(event?.eventId),'Evento inválido');
-   const fingerprint=hash(JSON.stringify([rideId,ctx.actorId,ctx.role,event]));
+   const input=[rideId,ctx.actorId,ctx.role,event],fingerprint=canonicalFingerprint(input);
    const prior=db.prepare('SELECT fingerprint,data FROM events WHERE event_id=?').get(event.eventId);
-   if(prior){check(prior.fingerprint===fingerprint,'Conflito de idempotência');return JSON.parse(prior.data);}
+   if(prior){check(prior.fingerprint===fingerprint||prior.fingerprint===legacyFingerprint(input),'Conflito de idempotência');return JSON.parse(prior.data);}
    const review=isReview(event.type);let effective=ctx;
    if(review){const row=db.prepare('SELECT data FROM admin_decisions WHERE decision_id=?').get(event.decisionId);check(row&&!db.prepare('SELECT 1 FROM admin_decision_consumptions WHERE decision_id=?').get(event.decisionId),'Decisão ausente ou consumida');effective=decisionContext(JSON.parse(row.data),o,event,ctx);}
    const previousStatus=o.status;applyCompensationTransition(o,event,effective,p);const v=publicView(o);db.prepare('INSERT INTO events VALUES (?,?,?,?)').run(event.eventId,fingerprint,rideId,JSON.stringify(v));
@@ -171,9 +187,9 @@ export function openCompensationLab({mode,path=':memory:',policy=defaultPolicy}=
 export function applyCompensationTransition(o,event,ctx,p){
  check(ctx.now>=o.updatedAt,'Tempo regressivo');
    switch(event.type){
-    case 'REPORT_PAYMENT':check(ctx.role==='passenger'&&o.status==='PENDING'&&event.amountCents===o.amountCents,'Pagamento inválido');rememberOrdinaryPayment(o,event,ctx);o.paymentEverReported=true;o.status='PAYMENT_REPORTED';o.reviewDueAt=ctx.now+p.reviewMs;break;
+    case 'REPORT_PAYMENT':check(ctx.role==='passenger'&&o.status==='PENDING'&&event.amountCents===o.amountCents,'Pagamento inválido');rememberOrdinaryPayment(o,event,ctx);o.paymentEverReported=true;o.status='PAYMENT_REPORTED';o.reviewDueAt=ctx.now+reviewWindow(o);break;
     case 'ACK_PAYMENT':check(ctx.role==='driver'&&o.status==='PAYMENT_REPORTED'&&event.amountCents===o.amountCents,'Confirmação inválida');o.status='DRIVER_DECLARED_RECEIVED';o.reviewDueAt=null;break;
-    case 'DISPUTE':check(ctx.role==='passenger'&&['PENDING','PAYMENT_REPORTED','DRIVER_DECLARED_RECEIVED'].includes(o.status),'Contestação inválida');o.disputeFrom=o.status;o.status='DISPUTED';o.reviewDueAt=ctx.now+p.reviewMs;break;
+    case 'DISPUTE':check(ctx.role==='passenger'&&['PENDING','PAYMENT_REPORTED','DRIVER_DECLARED_RECEIVED'].includes(o.status),'Contestação inválida');o.disputeFrom=o.status;o.status='DISPUTED';o.reviewDueAt=ctx.now+reviewWindow(o);break;
     case 'ESCALATE':check(ctx.role==='system'&&['PAYMENT_REPORTED','DISPUTED'].includes(o.status)&&ctx.now>=o.reviewDueAt,'Prazo não vencido');o.status='REVIEW_REQUIRED';o.reviewDueAt=null;break;
     case 'REVIEW_UPHOLD':check(ctx.role==='reviewer'&&['DISPUTED','REVIEW_REQUIRED'].includes(o.status)&&o.disputeFrom==='PENDING'&&o.protocolReview!==true&&o.paymentEverReported===false&&o.amountCents>0&&ctx.evidenceReviewed===true&&ctx.paymentUncertain===false&&id(event.decisionId),'Reabertura insegura');o.status='PENDING';o.decisionId=event.decisionId;o.reviewDueAt=null;break;
     case 'REVIEW_WAIVE':check(ctx.role==='reviewer'&&['DISPUTED','REVIEW_REQUIRED'].includes(o.status)&&ctx.evidenceReviewed===true&&id(event.decisionId),'Revisão inválida');o.status='WAIVED';o.decisionId=event.decisionId;o.reviewDueAt=null;break;
