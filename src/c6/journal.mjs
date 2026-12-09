@@ -1,5 +1,6 @@
 // Local-only C6 HML journal. No raw provider responses or personal/bank identifiers.
 import {getCase} from './catalog.mjs';
+import {previewMonthlyDue} from '../monthly-plan-catalog.mjs';
 import {projectSyntheticSubscription} from './finance.mjs';
 import {fail} from '../split.mjs';
 import {exact} from '../security.mjs';
@@ -44,7 +45,7 @@ export function subscriptionView(r,events,today=new Date().toISOString().slice(0
  const reconciliation=wrongAmount||receiptWithoutConsent||receipts.length>1?'review_required':matchedBeforeRevocation===1?'matched_simulated':'no_receipt';
  const periodRelation=r.period===today.slice(0,7)?'current':r.period<today.slice(0,7)?'past':'future';
  const accessPreview={mode:'simulation_only',periodRelation,assessment:reconciliation==='review_required'?'review_required':periodRelation!=='current'?'outside_current_period':reconciliation==='matched_simulated'?'payment_observed_simulated':'awaiting_evidence',commercialPolicyApproved:false,enforcementEnabled:false,blockNewWork:false,interruptActiveWork:false,supportAvailable:true};
- return {...p,reconciliation,accessPreview,renewalConsentRequired:true,automaticDebitAllowed:false,review,status:review?'manual_review':p.status,partnerId:r.partner_id,period:r.period,amountCents:Number(r.amount_cents),dueDate:String(r.due_date).slice(0,10),overdue:!review&&p.matched===0&&String(r.due_date).slice(0,10)<today,events:events.length,bankAuthenticated:false};
+ return {...p,reconciliation,duePreview:previewMonthlyDue({dueDate:String(r.due_date).slice(0,10),today,reconciliation}),accessPreview,renewalConsentRequired:true,automaticDebitAllowed:false,review,status:review?'manual_review':p.status,partnerId:r.partner_id,period:r.period,amountCents:Number(r.amount_cents),dueDate:String(r.due_date).slice(0,10),overdue:!review&&p.matched===0&&String(r.due_date).slice(0,10)<today,events:events.length,bankAuthenticated:false};
 }
 export function eventReplay(row,input,type,Conflict){
  if(!row)return false;

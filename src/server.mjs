@@ -11,6 +11,7 @@ import {withActor} from './audit-context.mjs';
 import {hmlConfig} from './hml-config.mjs';
 import {providerReadiness} from './provider-readiness.mjs';
 import {c6Readiness} from './c6/readiness.mjs';
+import {monthlyPlanCatalog} from './monthly-plan-catalog.mjs';
 import {catalog as c6Catalog} from './c6/catalog.mjs';
 import {runC6Mock} from './c6/mock.mjs';
 import {c6DocumentFeeExample,compareSyntheticFeeRows} from './c6/fees.mjs';
@@ -176,6 +177,7 @@ export function makeServer({store,token,tokens,webhookKey,reportKey,adjustmentKe
           const result=await store.recordReview(id,await body(req));return send(res,result.replayed?200:201,result);
         }
       }
+      if(m==='GET'&&p==='/v1/monthly-plans')return ['admin','auditor'].includes(role)?send(res,200,monthlyPlanCatalog()):denied(res);
       if(m==='GET'&&p==='/v1/providers/c6bank/readiness')return ['admin','auditor'].includes(role)?send(res,200,{...c6Readiness(),mockHistory:await store.c6AttemptSummary()}):denied(res);
       if(m==='GET'&&p==='/v1/providers/c6bank/fees-example')return ['admin','auditor'].includes(role)?send(res,200,c6DocumentFeeExample()):denied(res);
       if(m==='POST'&&p==='/v1/providers/c6bank/fees-compare'){

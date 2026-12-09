@@ -80,6 +80,7 @@ test('C6 API: admin individual only mock, auditor read-only, service denied',asy
  async function login(u){return (await (await req('/v1/admin/session',u.token,{code:totpAt(u.totpHex,Math.floor(Date.now()/30000))})).json()).token;}
  const a=await login(admin),b=await login(auditor);
  const base='/v1/providers/c6bank/';
+ assert.equal((await req('/v1/monthly-plans',rides)).status,403);const plans=await (await req('/v1/monthly-plans',b)).json();assert.deepEqual(plans.plans.map(x=>x.monthlyCents),[9990,6990,4990]);assert.equal(plans.controls.accessEnforcementEnabled,false);assert.equal((await req('/v1/monthly-plans',a)).status,200);
  assert.equal((await req(base+'readiness',rides)).status,403);
  const readiness=await (await req(base+'readiness',b)).json();assert.equal(readiness.officialCases,64);assert.equal(readiness.authenticatedTests,0);
  assert.equal((await req(base+'test-local',b,{code:'AT_01'})).status,403);

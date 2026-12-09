@@ -71,6 +71,7 @@ try{
   assert.ok(await evaluate("document.getElementById('c6Modules').children.length===8&&document.getElementById('c6Controls').hidden&&document.getElementById('c6Metrics').innerText.includes('64')"));
   assert.ok(await evaluate("document.getElementById('c6History').children.length===0&&document.getElementById('c6Subscriptions').children.length===1"));
   assert.ok(await evaluate("document.getElementById('subscriptionManage').hidden&&document.querySelectorAll('#volumeChart progress').length===3"));
+  assert.ok(await evaluate("document.getElementById('monthlyPlanCards').children.length===3&&document.getElementById('monthlyPlanCards').textContent.includes('99,90')&&document.getElementById('monthlyPlanNotes').textContent.includes('desativadas')"));
   assert.equal(await evaluate("document.getElementById('feeRows').children.length"),3);
   await evaluate("document.getElementById('feeCondition').value='0';document.getElementById('feePercent').value='5';document.getElementById('feeAmount').value='50';document.getElementById('feeCompare').click();true");
   await until(()=>evaluate("document.getElementById('feeResult').textContent.includes('percentual menor')"));
