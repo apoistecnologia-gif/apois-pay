@@ -71,3 +71,34 @@ test('expiry, revocation, cancellation and HML gate',async()=>{
     assert.throws(()=>createRidePixActorBoundary({lab:f.lab,environment:'production'}));
   }finally{f.lab.close();}
 });
+
+test('driver status projection is private, nonpayable, and distinguishes declaration from PIN',async()=>{
+  const f=fixture();
+  try{
+    const {client}=f.host, input={rideId:f.rideId};
+    const p=f.issue('passenger','hml-passenger'), d=f.issue('driver','hml-driver');
+    const other=f.issue('driver','hml-other');
+    const waiting=await client.driverStatus(d,input);
+    assert.equal(waiting.phase,'WAITING_PASSENGER_PAYMENT');
+    assert.equal(waiting.canDeclareReceipt,false);
+    for(const key of ['brCode','pixCopyPaste','keySnapshot','passengerId','driverId','refund','txid','canStart'])
+      assert.equal(Object.hasOwn(waiting,key),false);
+    await assert.rejects(client.driverStatus(p,input));
+    await assert.rejects(client.driverStatus(other,input));
+    await assert.rejects(client.driverStatus(d,{...input,actorId:'hml-driver'}));
+    f.tick();
+    await client.reportPayment(p,{...input,eventId:'hml-report'});
+    const check=await client.driverStatus(d,input);
+    assert.equal(check.phase,'CHECK_OWN_BANK');assert.equal(check.canDeclareReceipt,true);
+    f.tick();
+    await client.declareReceipt(d,{...input,eventId:'hml-receipt',amountCents:2500});
+    const received=await client.driverStatus(d,input);
+    assert.equal(received.phase,'WAITING_BOARDING_PIN');assert.equal(received.boardingPinRequired,true);
+    assert.equal(received.bankVerified,false);assert.equal(received.authorization,false);
+    assert.equal(received.canIssueAdditionalPix,false);assert.equal(received.canDeclareReceipt,false);
+    f.tick();f.lab.cancel(f.rideId,'hml-cancel','SAFETY',f.ctx('passenger','hml-passenger'));
+    const cancelled=await client.driverStatus(d,input);
+    assert.equal(cancelled.phase,'CANCELLED_REVIEW');assert.equal(cancelled.boardingPinRequired,false);
+    f.host.revokeSession(d);await assert.rejects(client.driverStatus(d,input));
+  }finally{f.lab.close();}
+});

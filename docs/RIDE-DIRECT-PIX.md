@@ -102,3 +102,7 @@ Pagamento tardio ou contestação após devolução integral declarada/reconheci
 
 ## Guardas SQL de exceções e devolução integral — candidata HML
 Migration 026 preserva primeira declaração de pagamento/recebimento, sinalização de pagamento tardio e devolução integral; vincula mutações aos eventos e atores esperados. Recusa reescrita mesmo com evento forjado nos testes candidatos, preserva o estado de revisão para exceções canceladas e exige histórico vazio para instalação descartável. Não prova autenticação real, não impede administrador privilegiado, não resolve disputas nem realiza restituição. CI pendente.
+
+
+## Contrato de consulta Motorista — candidato HML
+A fronteira de ator oferece driverStatus, uma projeção mínima do estado financeiro da corrida para motorista vinculado. Não entrega identidade do passageiro, chave Pix, BR Code, TXID, detalhes de devolução ou autorização de iniciar a corrida. Distingue aguardar pagamento, conferir banco próprio, aguardar PIN físico e revisão de cancelamento; declaração não equivale a confirmação bancária. O contrato é local, sem HTTP, credenciais reais ou integração com Superapp. Consulta de branch do Superapp confirmou ad2a09d8ec9d80d5012db5a4c57b9561f77222a4; nenhum arquivo foi modificado naquele repositório. Antes de integração efetiva, comprovar ambiente segregado, identidade/RLS/ACL, titularidade e gates do proprietário. CI candidata.

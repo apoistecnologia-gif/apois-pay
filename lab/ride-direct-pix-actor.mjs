@@ -49,6 +49,31 @@ export function createRidePixActorBoundary({ lab, environment, clock = Date.now,
       validate(input, ['rideId', 'eventId']);
       return lab.reportPayment(input.rideId, input.eventId, ctx);
     },
+    // Driver-facing HML projection only; never expose Pix key, passenger identity or bank proof.
+    async driverStatus(token, input) {
+      const ctx = authenticate(token, 'driver');
+      validate(input, ['rideId']);
+      const state = await lab.read(input.rideId, ctx);
+      check(state.mode === mode && state.driverId === ctx.actorId &&
+        state.bankVerified === false && state.custody === false && state.commissionCents === 0,
+        'Invalid HML driver payment state');
+      const phase = state.rideStatus === 'CANCELLED' ? 'CANCELLED_REVIEW' :
+        state.rideStatus === 'COMPLETED' ? 'TRIP_COMPLETED' :
+        state.rideStatus === 'IN_PROGRESS' ? 'TRIP_IN_PROGRESS' :
+        ({ NOT_CREATED: 'WAITING_PASSENGER_READY', PIX_PRESENTED: 'WAITING_PASSENGER_PAYMENT',
+          PAYMENT_REPORTED: 'CHECK_OWN_BANK', DRIVER_DECLARED_RECEIVED: 'WAITING_BOARDING_PIN',
+          DISPUTED: 'MANUAL_REVIEW', REVIEW_REQUIRED: 'MANUAL_REVIEW' })[state.paymentStatus];
+      check(phase, 'Unrecognized HML payment phase');
+      return Object.freeze({
+        environment: 'HML_NON_PAYABLE', rideId: state.rideId, version: state.version,
+        rideStatus: state.rideStatus, paymentStatus: state.paymentStatus, phase,
+        fareCents: state.fareCents,
+        canDeclareReceipt: state.rideStatus === 'DRIVER_ACCEPTED' && state.paymentStatus === 'PAYMENT_REPORTED',
+        boardingPinRequired: state.rideStatus === 'DRIVER_ACCEPTED' && state.paymentStatus === 'DRIVER_DECLARED_RECEIVED',
+        bankVerified: false, payable: false, custody: false, commissionCents: 0,
+        canIssueAdditionalPix: false, authorization: false, cacheControl: 'no-store'
+      });
+    },
     async declareReceipt(token, input) {
       const ctx = authenticate(token, 'driver');
       validate(input, ['rideId', 'eventId', 'amountCents']);
