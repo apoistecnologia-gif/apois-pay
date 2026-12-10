@@ -41,3 +41,29 @@ export function previewDriverValidity(q){
  const hypotheticalEligible=reasons.length===0;
  return {mode:'simulation_only',asOf,paidThrough:paidThrough||null,stage,reasons,hypotheticalEligible,hypotheticalNewOffers:hypotheticalEligible,hypotheticalNewAcceptance:hypotheticalEligible,continueExistingRide:stage==='active_ride',supportAvailable:true,historyAvailable:true,renewalAvailable:true,graceDays:null,policyApproved:false,enforcementEnabled:false,accessGranted:false,blockNewWork:false,interruptActiveWork:false,bankAuthenticated:false};
 }
+
+// Pure HML date arithmetic for the approved individual monthly term.
+// This preview takes hypothetical instants, not payment proof. No persistence,
+// entitlement, operational policy, or deduplication is performed here.
+export function previewIndividualDriverRenewal(input){
+ if(!input||typeof input!=='object'||Array.isArray(input)||Object.keys(input).sort().join(',')!=='hypotheticalConfirmedAt,previousPaidThrough')throw Error('Cenário de renovação inválido');
+ function instant(value){
+  if(typeof value!=='string'||!/^20[0-9]{2}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(value)||!Number.isFinite(Date.parse(value))||new Date(value).toISOString()!==value)throw Error('Instante HML inválido');
+  return new Date(value);
+ }
+ const confirmation=instant(input.hypotheticalConfirmedAt);
+ const previous=input.previousPaidThrough===null?null:instant(input.previousPaidThrough);
+ const preserveRemaining=previous!==null&&previous.getTime()>confirmation.getTime();
+ const start=preserveRemaining?previous:confirmation;
+ // UTC calendar month; clamp an unavailable day to the target month's last day.
+ // No persistent anniversary anchor is introduced by this HML preview.
+ const end=new Date(start.getTime());
+ const day=end.getUTCDate();
+ end.setUTCDate(1);
+ end.setUTCMonth(end.getUTCMonth()+1);
+ const last=new Date(end.getTime());
+ last.setUTCMonth(last.getUTCMonth()+1,0);
+ end.setUTCDate(Math.min(day,last.getUTCDate()));
+ if(end.getUTCFullYear()>2099)throw Error('Fim de vigência fora do horizonte HML');
+ return Object.freeze({mode:'simulation_only',term:'individual_calendar_month',basis:preserveRemaining?'previous_paid_through':'hypothetical_confirmation',previousPaidThrough:input.previousPaidThrough,hypotheticalConfirmedAt:input.hypotheticalConfirmedAt,proposedPeriodStart:start.toISOString(),proposedPaidThrough:end.toISOString(),preservesRemainingTime:preserveRemaining,calendarBasis:'utc_clamp_preview',bankAuthenticated:false,settled:false,accessGranted:false,enforcementEnabled:false,renewalApplied:false,networkAllowed:false});
+}

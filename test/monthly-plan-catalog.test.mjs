@@ -1,5 +1,5 @@
 import test from 'node:test';import assert from 'node:assert/strict';
-import {monthlyPlanCatalog,previewMonthlyDue,monthlyNoticeWindow,monthlyNoticeItem,monthlyNoticeCursor,readMonthlyNoticeCursor,previewDriverValidity} from '../src/monthly-plan-catalog.mjs';
+import {monthlyPlanCatalog,previewMonthlyDue,monthlyNoticeWindow,monthlyNoticeItem,monthlyNoticeCursor,readMonthlyNoticeCursor,previewDriverValidity,previewIndividualDriverRenewal} from '../src/monthly-plan-catalog.mjs';
 import {subscriptionView} from '../src/c6/journal.mjs';
 test('historical plan reference preserves prices and leaves policy controls disabled',()=>{const c=monthlyPlanCatalog();assert.deepEqual(c.plans.map(p=>p.monthlyCents),[9990,6990,4990]);assert.deepEqual(c.plans[0].legacyCents,[4990,5990]);assert.equal(c.commissionBasisPoints,0);assert.ok(Object.values(c.parameters).every(x=>x===null));assert.ok(Object.values(c.controls).every(x=>x===false));assert.throws(()=>{c.plans[0].monthlyCents=1;});});
 test('due preview uses calendar days across month/year/leap dates without enforcing access',()=>{const check=(today,dueDate,reconciliation='no_receipt')=>previewMonthlyDue({today,dueDate,reconciliation});assert.equal(check('2026-12-31','2027-01-01').daysUntilDue,1);assert.equal(check('2028-02-28','2028-03-01').daysUntilDue,2);assert.equal(check('2026-12-15','2026-12-15').calendarStatus,'due_today');const late=check('2027-01-01','2026-12-31');assert.equal(late.assessment,'past_due_unverified');assert.equal(late.enforcementEnabled,false);assert.equal(late.noticeScheduled,false);assert.equal(check('2027-01-01','2026-12-31','review_required').assessment,'manual_review');assert.equal(check('2027-01-01','2026-12-31','matched_simulated').assessment,'receipt_observed_simulated');assert.throws(()=>check('2026-02-30','2026-03-01'));});
@@ -10,3 +10,27 @@ test('explicit notice preview window, date bounds and review classification neve
 test('notice cursor binds calendar day, filter and window; a stale cursor must restart',()=>{const w=monthlyNoticeWindow('7','2026-12-31'),token=monthlyNoticeCursor('hml-ref',w,'hml-partner');assert.equal(readMonthlyNoticeCursor(token,w,'hml-partner'),'hml-ref');for(const [other,partner] of [[monthlyNoticeWindow('7','2027-01-01'),'hml-partner'],[monthlyNoticeWindow('3','2026-12-31'),'hml-partner'],[w,'hml-other']])assert.throws(()=>readMonthlyNoticeCursor(token,other,partner));assert.throws(()=>readMonthlyNoticeCursor('hml-ref',w,'hml-partner'));assert.throws(()=>readMonthlyNoticeCursor(token+'=',w,'hml-partner'));});
 
 test('hypothetical validity comparison preserves active ride and never authorizes access',()=>{const base={asOf:'2026-12-15T12:00:00.000Z',paidThrough:'2026-12-15T12:00:01.000Z',profile:'ready',receipt:'hypothetical_valid',stage:'waiting'};const ok=previewDriverValidity(base);assert.equal(ok.hypotheticalEligible,true);assert.equal(ok.accessGranted,false);const boundary=previewDriverValidity({...base,paidThrough:base.asOf,stage:'active_ride'});assert.equal(boundary.hypotheticalEligible,false);assert.equal(boundary.continueExistingRide,true);assert.equal(boundary.interruptActiveWork,false);assert.equal(boundary.blockNewWork,false);assert.deepEqual(boundary.reasons,['paid_period_expired']);assert.equal(previewDriverValidity({...base,profile:'not_ready'}).hypotheticalEligible,false);assert.equal(previewDriverValidity({...base,receipt:'divergent'}).hypotheticalEligible,false);assert.equal(previewDriverValidity({...base,receipt:'missing',paidThrough:''}).hypotheticalEligible,false);assert.throws(()=>previewDriverValidity({...base,receipt:'missing'}));assert.throws(()=>previewDriverValidity({...base,accessGranted:true}));assert.throws(()=>previewDriverValidity({...base,asOf:'2026-02-30T00:00:00.000Z'}));});
+
+test('individual monthly renewal preserves remaining time and starts late renewal at hypothetical confirmation',()=>{
+ const preview=(confirmed,previous=null)=>previewIndividualDriverRenewal({hypotheticalConfirmedAt:confirmed,previousPaidThrough:previous});
+ const dec='2026-12-10T15:30:00.000Z',jan='2027-01-10T15:30:00.000Z',feb='2027-02-10T15:30:00.000Z';
+ const first=preview(dec);assert.equal(first.proposedPeriodStart,dec);assert.equal(first.proposedPaidThrough,jan);
+ const early=preview('2026-12-30T12:00:00.000Z',jan);assert.equal(early.proposedPeriodStart,jan);assert.equal(early.proposedPaidThrough,feb);assert.equal(early.preservesRemainingTime,true);
+ const equal=preview(jan,jan);assert.equal(equal.proposedPaidThrough,feb);assert.equal(equal.preservesRemainingTime,false);
+ const late=preview('2027-01-14T09:30:00.000Z',jan);assert.equal(late.proposedPeriodStart,'2027-01-14T09:30:00.000Z');assert.equal(late.proposedPaidThrough,'2027-02-14T09:30:00.000Z');
+ for(const result of [first,early,equal,late])for(const k of ['bankAuthenticated','settled','accessGranted','enforcementEnabled','renewalApplied','networkAllowed'])assert.equal(result[k],false);
+ assert.deepEqual(preview(dec),first);
+});
+test('individual monthly renewal preview clamps calendar boundaries in UTC and rejects invalid input',()=>{
+ const preview=(confirmed,previous=null)=>previewIndividualDriverRenewal({hypotheticalConfirmedAt:confirmed,previousPaidThrough:previous});
+ for(const [start,end] of [
+ ['2027-01-31T23:59:59.999Z','2027-02-28T23:59:59.999Z'],
+ ['2028-01-31T00:00:00.000Z','2028-02-29T00:00:00.000Z'],
+ ['2028-02-29T00:00:00.000Z','2028-03-29T00:00:00.000Z'],
+ ['2027-03-31T12:00:00.000Z','2027-04-30T12:00:00.000Z'],
+ ['2026-12-31T12:00:00.000Z','2027-01-31T12:00:00.000Z']
+ ])assert.equal(preview(start).proposedPaidThrough,end);
+ for(const invalid of ['2027-02-30T00:00:00.000Z','2027-01-01','2027-01-01T00:00:00.000-03:00','2099-12-31T00:00:00.000Z',null])assert.throws(()=>preview(invalid));
+ assert.throws(()=>preview('2027-01-01T00:00:00.000Z',''));
+ assert.throws(()=>previewIndividualDriverRenewal({hypotheticalConfirmedAt:'2027-01-01T00:00:00.000Z',previousPaidThrough:null,accessGranted:true}));
+});
