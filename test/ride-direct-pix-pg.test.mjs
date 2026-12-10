@@ -244,3 +244,27 @@ test('PG proposal SQL guard refuses forged financial update even with an appende
  assert.deepEqual(await lab.read(rideId,ctx('reviewer',244000)),recorded);
  }finally{await lab.close();}
 });
+
+test('PG partial refund claims are version bound, bilateral, and never bank verified',{skip:!enabled},async()=>{
+ const lab=openPgRideDirectPixLab(config()),rideId='hml-pg-partial-refund-ride';
+ try{
+ await lab.createRide(ride(rideId,'hml-pg-partial-refund-request'),ctx('system',0));
+ await lab.acceptDriver(rideId,'hml-pg-partial-refund-accept',key(),ctx('driver',1000));
+ await lab.passengerReady(rideId,'hml-pg-partial-refund-ready',ctx('passenger',2000));
+ await lab.reportPayment(rideId,'hml-pg-partial-refund-report',ctx('passenger',3000));
+ await lab.driverConfirmPayment(rideId,'hml-pg-partial-refund-receipt',3775,ctx('driver',4000));
+ const c=await lab.cancel(rideId,'hml-pg-partial-refund-cancel','USER_CANCEL',ctx('passenger',241000));
+ const input={expectedVersion:c.version,policyDisclosed:true,phase:'APPROACHING',
+ evidence:{evidenceId:'hml-pg-partial-evidence',rideId,driverId:actors.driver,verified:true,routeConsistent:true,noDriverFault:true,distanceM:2400,travelMs:240000,observedAt:241000}};
+ const q=await lab.recordCancellationProposal(rideId,'hml-pg-partial-proposal',input,ctx('reviewer',242000));
+ const driver=await lab.acknowledgeCancellationProposal(rideId,'hml-pg-partial-driver','hml-pg-partial-proposal',q.version,ctx('driver',243000));
+ const both=await lab.acknowledgeCancellationProposal(rideId,'hml-pg-partial-passenger','hml-pg-partial-proposal',driver.version,ctx('passenger',244000));
+ const args=['hml-pg-partial-declaration','hml-pg-partial-proposal',both.version,3455,'hml-pg-partial-ref'];
+ const results=await Promise.all(Array.from({length:3},()=>lab.declarePartialRefund(rideId,...args,ctx('driver',245000))));
+ assert.ok(results.every(x=>x.version===results[0].version&&x.partialRefundClaim.amountCents===3455));
+ await assert.rejects(lab.reportRefund(rideId,'hml-pg-full-conflict',3775,ctx('driver',246000)));
+ const ack=await lab.acknowledgePartialRefund(rideId,'hml-pg-partial-ack','hml-pg-partial-ref',results[0].version,3455,ctx('passenger',246000));
+ assert.equal(ack.partialRefundClaim.acknowledgedAt,246000);assert.equal(ack.partialRefundClaim.bankVerified,false);
+ assert.equal(ack.partialRefundClaim.authorization,false);assert.equal(ack.paymentStatus,'REVIEW_REQUIRED');
+ }finally{await lab.close();}
+});

@@ -120,6 +120,7 @@ export function openRideDirectPixLab({ mode, path = ':memory:' } = {}) {
     cancel: ride.cancel,
     refund: ride.refund ? structuredClone(ride.refund) : null,
     cancellationProposal: ride.cancellationProposal ? structuredClone(ride.cancellationProposal) : null,
+    partialRefundClaim: ride.partialRefundClaim ? structuredClone(ride.partialRefundClaim) : null,
     bankVerified: false,
     custody: false,
     commissionCents: 0,
@@ -350,7 +351,7 @@ export function openRideDirectPixLab({ mode, path = ':memory:' } = {}) {
         check(ctx.role === 'driver', 'Somente o motorista pode declarar devolução');
         check(ride.rideStatus === 'CANCELLED' && ride.paymentStatus === 'REVIEW_REQUIRED' &&
           isInt(amountCents) && amountCents > 0 && amountCents <= 1000000 &&
-          ride.driverDeclaredAmountCents === amountCents,
+          ride.driverDeclaredAmountCents === amountCents && !ride.partialRefundClaim && !ride.refund,
           'Devolução declarada indisponível ou valor divergente');
         ride.refund = { amountCents, declaredAt: ctx.now, acknowledgedAt: null, bankVerified: false };
         ride.paymentStatus = 'REFUND_DECLARED';
@@ -447,6 +448,44 @@ export function openRideDirectPixLab({ mode, path = ':memory:' } = {}) {
         proposal[field] = ctx.now;
         return { proposalId, bothAcknowledged: proposal.driverAcceptedAt !== null && proposal.passengerAcceptedAt !== null,
           authorization: false, transferExecuted: false, bankVerified: false };
+      });
+    },
+
+    declarePartialRefund(rideId, eventId, proposalId, expectedVersion, amountCents, refundRef, ctx) {
+      return execute(rideId, { eventId, type: 'PARTIAL_REFUND_DECLARED', proposalId, expectedVersion, amountCents, refundRef }, ctx, ride => {
+        check(ctx.role === 'driver', 'Somente motorista vinculado');
+        const proposal = ride.cancellationProposal;
+        check(proposal && proposal.proposalId === proposalId && expectedVersion === ride.version &&
+          ride.version === proposal.recordedVersion + 2 && isInt(proposal.driverAcceptedAt) &&
+          isInt(proposal.passengerAcceptedAt) && ride.rideStatus === 'CANCELLED' &&
+          ride.paymentStatus === 'REVIEW_REQUIRED' && !ride.refund && !ride.partialRefundClaim &&
+          !ride.disputeReason && !ride.paymentClaimLate && ride.reviewReason === 'STATIC_QR_MAY_REMAIN_PAYABLE',
+          'Proposta ou devolução parcial indisponível');
+        check(isInt(amountCents) && amountCents > 0 && amountCents < ride.fareCents &&
+          amountCents === proposal.proposedRefundCents &&
+          proposal.declaredReceivedCents === ride.driverDeclaredAmountCents &&
+          isId(refundRef), 'Valor ou referência HML de devolução inválido');
+        ride.partialRefundClaim = {
+          mode, proposalId, refundRef, txid: ride.txid, amountCents,
+          declaredVersion: ride.version + 1, declaredAt: ctx.now, acknowledgedAt: null,
+          bankVerified: false, authorization: false, transferExecuted: false
+        };
+        return { partialRefundClaim: structuredClone(ride.partialRefundClaim), requiresReview: true };
+      });
+    },
+
+    acknowledgePartialRefund(rideId, eventId, refundRef, expectedVersion, amountCents, ctx) {
+      return execute(rideId, { eventId, type: 'PARTIAL_REFUND_ACKNOWLEDGED', refundRef, expectedVersion, amountCents }, ctx, ride => {
+        check(ctx.role === 'passenger', 'Somente passageiro vinculado');
+        const claim = ride.partialRefundClaim;
+        check(claim && claim.refundRef === refundRef && expectedVersion === ride.version &&
+          ride.version === claim.declaredVersion && claim.acknowledgedAt === null &&
+          amountCents === claim.amountCents && ride.rideStatus === 'CANCELLED' &&
+          ride.paymentStatus === 'REVIEW_REQUIRED' && !ride.refund && !ride.disputeReason &&
+          !ride.paymentClaimLate && ride.reviewReason === 'STATIC_QR_MAY_REMAIN_PAYABLE',
+          'Declaração parcial desatualizada ou divergente');
+        claim.acknowledgedAt = ctx.now;
+        return { partialRefundClaim: structuredClone(claim), requiresReview: true };
       });
     },
 

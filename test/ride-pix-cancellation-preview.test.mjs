@@ -112,3 +112,36 @@ test('intervening refund declaration or late claim invalidates pending proposal'
  }finally{f.lab.close();}
  }
 });
+
+function recognized(f){
+ const a=f.lab.recordCancellationProposal(f.rideId,'hml-proposal',f.input,ctx('reviewer',242000));
+ const b=f.lab.acknowledgeCancellationProposal(f.rideId,'hml-driver-ack','hml-proposal',a.version,ctx('driver',243000));
+ return f.lab.acknowledgeCancellationProposal(f.rideId,'hml-passenger-ack','hml-proposal',b.version,ctx('passenger',244000));
+}
+test('partial refund declarations require both acknowledgments and remain under review',()=>{
+ const f=setup();try{
+ const both=recognized(f);
+ const args=['hml-partial-declare','hml-proposal',both.version,2180,'hml-bank-ref'];
+ assert.throws(()=>f.lab.declarePartialRefund(f.rideId,...args,ctx('passenger',245000)));
+ assert.throws(()=>f.lab.declarePartialRefund(f.rideId,'hml-wrong-amount','hml-proposal',both.version,2179,'hml-bank-ref',ctx('driver',245000)));
+ const a=f.lab.declarePartialRefund(f.rideId,...args,ctx('driver',245000));
+ assert.deepEqual(f.lab.declarePartialRefund(f.rideId,...args,ctx('driver',246000)),a);
+ assert.equal(a.partialRefundClaim.amountCents,2180);assert.equal(a.partialRefundClaim.bankVerified,false);
+ assert.throws(()=>f.lab.reportRefund(f.rideId,'hml-full-conflict',2500,ctx('driver',246000)));
+ assert.throws(()=>f.lab.acknowledgePartialRefund(f.rideId,'hml-wrong-ref','hml-other',a.version,2180,ctx('passenger',246000)));
+ const b=f.lab.acknowledgePartialRefund(f.rideId,'hml-partial-ack','hml-bank-ref',a.version,2180,ctx('passenger',246000));
+ assert.equal(b.partialRefundClaim.acknowledgedAt,246000);
+ assert.equal(b.partialRefundClaim.authorization,false);assert.equal(b.paymentStatus,'REVIEW_REQUIRED');assert.equal(b.refund,null);
+ assert.equal(f.lab.reviewQueue(ctx('reviewer',247000)).length,1);
+ }finally{f.lab.close();}
+});
+test('late payment and intervening events invalidate partial refund acknowledgment',()=>{
+ const f=setup();try{
+ const both=recognized(f);
+ const a=f.lab.declarePartialRefund(f.rideId,'hml-partial-declare','hml-proposal',both.version,2180,'hml-bank-ref',ctx('driver',245000));
+ const late=f.lab.reportPayment(f.rideId,'hml-late-new',ctx('passenger',246000));
+ assert.throws(()=>f.lab.acknowledgePartialRefund(f.rideId,'hml-partial-ack','hml-bank-ref',late.version,2180,ctx('passenger',247000)));
+ assert.equal(f.lab.read(f.rideId,ctx('reviewer',247000)).partialRefundClaim.acknowledgedAt,null);
+ assert.throws(()=>f.lab.reportRefund(f.rideId,'hml-full-conflict',2500,ctx('driver',247000)));
+ }finally{f.lab.close();}
+});

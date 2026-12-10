@@ -86,3 +86,7 @@ A proposta de conciliação pode ser registrada uma única vez pelo revisor, por
 
 ## Guardas SQL da proposta HML — candidata
 Migration 024 protege a proposta persistente contra remoção, mudança de valor, autorização falsa e reconhecimento simultâneo indevido. Vincula alterações ao evento da corrida, versão, ator e estado, mantém saldo e teto HML de R$5,00. Recusa aplicação sobre propostas preexistentes até revisão explícita; não reescreve histórico. Testes de ataque SQL com evento forjado são candidatos. Não impede administrador privilegiado de alterar o banco nem substitui RLS/identidade real. Não executa devolução e não habilita retenção. Somente PG descartável.
+
+
+## Declarações bilaterais de devolução parcial HML
+Novo trilho de declaração, não de execução: somente motorista vinculado declara o valor parcial exato após ambos reconhecerem a proposta vigente; passageiro reconhece referência fictícia e valor exato. A declaração permanece REVIEW_REQUIRED mesmo após reconhecimento; não é crédito bancário nem autorização de retenção. Qualquer evento intermediário impede reconhecimento desatualizado. Devolução integral concorrente é bloqueada se já existe declaração parcial. Migration 025 candidata reforça vínculo de evento, imutabilidade, valores e exclusão integral/parcial no PostgreSQL descartável. Não há consulta/transferência real, revisão final de exceções nem identidade real. CI pendente.
