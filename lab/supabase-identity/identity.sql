@@ -11,13 +11,16 @@ CREATE TABLE public.pay_identity_drivers (
 );
 CREATE TABLE public.pay_identity_memberships (
  driver_id uuid PRIMARY KEY REFERENCES public.pay_identity_drivers(id),
- contractual_fee_cents integer NOT NULL CHECK (contractual_fee_cents IN (4990,5990,9990))
+ contractual_fee_cents integer NOT NULL CHECK (contractual_fee_cents IN (4990,5990,9990)),
+ internal_evidence_ref text NOT NULL
 );
 ALTER TABLE public.pay_identity_profiles ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.pay_identity_drivers ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.pay_identity_memberships ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON public.pay_identity_profiles,public.pay_identity_drivers,public.pay_identity_memberships FROM PUBLIC,anon,authenticated;
-GRANT SELECT ON public.pay_identity_profiles,public.pay_identity_drivers,public.pay_identity_memberships TO authenticated;
+GRANT SELECT ON public.pay_identity_profiles,public.pay_identity_drivers TO authenticated;
+-- RLS isolates rows; column grants separately prevent exposure of internal evidence.
+GRANT SELECT (driver_id,contractual_fee_cents) ON public.pay_identity_memberships TO authenticated;
 GRANT SELECT,INSERT,UPDATE,DELETE ON public.pay_identity_profiles,public.pay_identity_drivers,public.pay_identity_memberships TO service_role;
 CREATE POLICY pay_identity_own_profile ON public.pay_identity_profiles FOR SELECT TO authenticated USING (active AND auth_user_id=(SELECT auth.uid()));
 CREATE POLICY pay_identity_own_driver ON public.pay_identity_drivers FOR SELECT TO authenticated USING (EXISTS (SELECT 1 FROM public.pay_identity_profiles p WHERE p.id=user_id AND p.active AND p.auth_user_id=(SELECT auth.uid())));

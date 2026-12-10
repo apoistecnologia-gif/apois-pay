@@ -30,11 +30,23 @@ async function run(){
  const a=await user(),b=await user(),passenger=await user();
  await insert('pay_identity_profiles',[a,b,passenger].map(u=>({id:u.profile,auth_user_id:u.id})));
  await insert('pay_identity_drivers',[a,b].map(u=>({id:u.driver,user_id:u.profile})));
- await insert(table,[{driver_id:a.driver,contractual_fee_cents:9990},{driver_id:b.driver,contractual_fee_cents:5990}]);
+ const internalA='hml-private-evidence-a',internalB='hml-private-evidence-b';
+ await insert(table,[{driver_id:a.driver,contractual_fee_cents:9990,internal_evidence_ref:internalA},{driver_id:b.driver,contractual_fee_cents:5990,internal_evidence_ref:internalB}]);
  assert.deepEqual(await rows(a.token),[{driver_id:a.driver,contractual_fee_cents:9990}]);
  assert.deepEqual(await rows(b.token),[{driver_id:b.driver,contractual_fee_cents:5990}]);
  assert.deepEqual(await rows(a.token,'&driver_id=eq.'+b.driver),[]);
  assert.deepEqual(await rows(passenger.token),[]);
+ // Own-row access does not authorize access to internal columns, including filters.
+ const privateQueries=['?select=*','?select=internal_evidence_ref','?select=driver_id&internal_evidence_ref=eq.'+internalA,'?select=driver_id&order=internal_evidence_ref.asc'];
+ for(const query of privateQueries){
+  const denied=await call('/rest/v1/'+table+query,{token:a.token});
+  assert.equal(denied.status,403,'Restricted column query must fail');
+  assert.equal(denied.data?.code,'42501','Expected database ACL denial');
+  assert.ok(!JSON.stringify(denied.data).includes(internalA)&&!JSON.stringify(denied.data).includes(internalB));
+ }
+ const service=ok(await call('/rest/v1/'+table+'?select=internal_evidence_ref&driver_id=eq.'+a.driver,{key:admin}),[200]);
+ assert.deepEqual(service,[{internal_evidence_ref:internalA}]);
+ console.log('PAY118_OWN_ROW_INTERNAL_COLUMN_ACL_OK');
  assert.ok([401,403].includes((await call('/rest/v1/'+table)).status));
  assert.ok([401,403].includes((await call('/rest/v1/'+table,{token:'invalid-token'})).status));
  for(const [method,body] of [['POST',{driver_id:a.driver,contractual_fee_cents:4990}],['PATCH',{contractual_fee_cents:4990}],['DELETE',undefined]]){
