@@ -53,3 +53,6 @@ O adaptador PG e a migration 022 espelham o contrato SQLite em banco PostgreSQL 
 
 ## Referência normativa BR Code
 Banco Central do Brasil, Manual de Padrões para Iniciação do Pix, versão 2.10.0, especialmente seções 2.2, 2.5.1, 2.6, 2.6.2, 2.6.3 e 2.6.4: https://www.bcb.gov.br/content/estabilidadefinanceira/pix/Regulamento_Pix/II_ManualdePadroesparaIniciacaodoPix.pdf. A versão 2.11.0-rc1 é prévia, não tratada como versão final nesta rodada.
+
+## Validação independente do perfil sintético
+O decoder estrito verifica TLV, comprimentos, ordem e unicidade dos campos, CRC16 por algoritmo independente, moeda BRL, chave exclusivamente .invalid, valor em centavos e TXID. SQLite e PostgreSQL conferem o resultado contra o snapshot de tarifa, chave, TXID, nome e cidade antes de persistir e antes de apresentar o BR Code. CRC válido não basta para autorizar valor ou destinatário divergente. Este parser é apenas para o perfil HML atual, não um validador Pix geral. Fixtures antigas com campo 01 não são aceitas para nova apresentação; não reemitir nem alterar snapshot para tentar corrigi-las. Não há QR visual, validação DICT, autorização bancária ou produção.

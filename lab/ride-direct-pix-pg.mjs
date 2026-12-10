@@ -3,6 +3,7 @@
 import { Pool } from 'pg';
 import { createHash } from 'node:crypto';
 import { syntheticRideBrCode } from './ride-direct-pix.mjs';
+import { assertSyntheticRidePixSnapshot } from './ride-direct-pix-validation.mjs';
 
 const check = (value, message) => { if (!value) throw new Error(message); };
 const isId = value => typeof value === 'string' && /^hml-[A-Za-z0-9_-]{1,80}$/.test(value);
@@ -207,6 +208,7 @@ export function openPgRideDirectPixLab({ mode, password } = {}) {
         check(ride.rideStatus === 'DRIVER_ACCEPTED' && ride.driverId !== null, 'Pix exige motorista aceito');
         check(ride.keySnapshot?.verified === true && ride.keySnapshot.ownerId === ride.driverId, 'Destinatário não validado');
         const txid = 'APOIS' + hash(ride.rideId).slice(0, 20).toUpperCase();
+        assertSyntheticRidePixSnapshot(brCode, { ...ride.keySnapshot, txid, amountCents: ride.fareCents });
         ride.txid = txid;
         ride.brCode = syntheticRideBrCode({
           key: ride.keySnapshot.key, txid, amountCents: ride.fareCents,
@@ -349,6 +351,7 @@ export function openPgRideDirectPixLab({ mode, password } = {}) {
         check(ctx.role === 'passenger' && ride.rideStatus === 'DRIVER_ACCEPTED' &&
           ride.paymentStatus === 'PIX_PRESENTED' && ride.brCode,
           'Pix indisponível; não emitir segunda cobrança');
+        assertSyntheticRidePixSnapshot(ride.brCode, { ...ride.keySnapshot, txid: ride.txid, amountCents: ride.fareCents });
         return {
           environment: 'HML_NON_PAYABLE', amountCents: ride.fareCents, txid: ride.txid,
           qrType: policy.qrType, payeeId: ride.driverId,

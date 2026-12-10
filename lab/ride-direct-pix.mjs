@@ -4,6 +4,7 @@
 // Nunca expor esta implementação como endpoint público ou modo de produção.
 import { DatabaseSync } from 'node:sqlite';
 import { createHash } from 'node:crypto';
+import { assertSyntheticRidePixSnapshot } from './ride-direct-pix-validation.mjs';
 
 const check = (value, message) => { if (!value) throw new Error(message); };
 const isId = value => typeof value === 'string' && /^hml-[A-Za-z0-9_-]{1,80}$/.test(value);
@@ -239,6 +240,7 @@ export function openRideDirectPixLab({ mode, path = ':memory:' } = {}) {
           key: ride.keySnapshot.key, txid, amountCents: ride.fareCents,
           holderName: ride.keySnapshot.holderName, city: ride.keySnapshot.city
         });
+        assertSyntheticRidePixSnapshot(brCode, { ...ride.keySnapshot, txid, amountCents: ride.fareCents });
         ride.txid = txid;
         ride.brCode = brCode;
         ride.passengerReadyAt = ctx.now;
@@ -377,6 +379,7 @@ export function openRideDirectPixLab({ mode, path = ':memory:' } = {}) {
       check(ctx.role === 'passenger' && ride.rideStatus === 'DRIVER_ACCEPTED' &&
         ride.paymentStatus === 'PIX_PRESENTED' && ride.brCode,
         'Pix indisponível; não emitir segunda cobrança');
+      assertSyntheticRidePixSnapshot(ride.brCode, { ...ride.keySnapshot, txid: ride.txid, amountCents: ride.fareCents });
       return {
         environment: 'HML_NON_PAYABLE',
         amountCents: ride.fareCents,
