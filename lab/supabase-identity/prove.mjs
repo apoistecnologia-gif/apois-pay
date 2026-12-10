@@ -1,0 +1,49 @@
+// Real local Auth and PostgREST; fictional identities, no financial side effects.
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {randomUUID,randomBytes} from 'node:crypto';
+if(process.env.GITHUB_ACTIONS!=='true'||process.env.RUNNER_ENVIRONMENT!=='github-hosted')throw Error('DISPOSABLE_RUNNER_REQUIRED');
+const status=JSON.parse(readFileSync(process.argv[2],'utf8'));
+const origin=new URL(status.API_URL);
+assert.ok(['127.0.0.1','localhost'].includes(origin.hostname)&&origin.protocol==='http:'&&origin.port==='54321'&&origin.pathname==='/'&&!origin.username&&!origin.password&&!origin.search&&!origin.hash);
+const anon=status.ANON_KEY,admin=status.SERVICE_ROLE_KEY;
+assert.ok(typeof anon==='string'&&typeof admin==='string'&&anon!==admin&&anon.length>20&&admin.length>20);
+async function call(path,{method='GET',key=anon,token=key,body}={}){
+ const r=await fetch(origin.origin+path,{method,redirect:'error',signal:AbortSignal.timeout(10000),headers:{apikey:key,Authorization:'Bearer '+token,'Content-Type':'application/json',Prefer:'return=representation'},...(body===undefined?{}:{body:JSON.stringify(body)})});
+ let data=null;try{data=await r.json();}catch{}
+ return {status:r.status,data};
+}
+function ok(r,expected){assert.ok(expected.includes(r.status),'Unexpected HTTP status '+r.status);return r.data;}
+async function user(){
+ const email=randomUUID()+'@example.invalid',password=randomBytes(24).toString('hex');
+ const created=ok(await call('/auth/v1/admin/users',{method:'POST',key:admin,body:{email,password,email_confirm:true,user_metadata:{role:'driver',driver_id:'untrusted'}}}),[200,201]);
+ const auth=ok(await call('/auth/v1/token?grant_type=password',{method:'POST',body:{email,password}}),[200]);
+ assert.ok(typeof created.id==='string'&&typeof auth.access_token==='string'&&auth.user.id===created.id,'Auth identity mismatch');
+ const verified=ok(await call('/auth/v1/user',{token:auth.access_token}),[200]);
+ assert.equal(verified.id,created.id);
+ return {id:created.id,token:auth.access_token,profile:randomUUID(),driver:randomUUID()};
+}
+const table='pay_identity_memberships';
+async function insert(t,body){ok(await call('/rest/v1/'+t,{method:'POST',key:admin,body}),[200,201]);}
+async function rows(token,filter=''){const r=ok(await call('/rest/v1/'+table+'?select=driver_id,contractual_fee_cents'+filter,{token}),[200]);assert.ok(Array.isArray(r));return r;}
+async function run(){
+ const a=await user(),b=await user(),passenger=await user();
+ await insert('pay_identity_profiles',[a,b,passenger].map(u=>({id:u.profile,auth_user_id:u.id})));
+ await insert('pay_identity_drivers',[a,b].map(u=>({id:u.driver,user_id:u.profile})));
+ await insert(table,[{driver_id:a.driver,contractual_fee_cents:9990},{driver_id:b.driver,contractual_fee_cents:5990}]);
+ assert.deepEqual(await rows(a.token),[{driver_id:a.driver,contractual_fee_cents:9990}]);
+ assert.deepEqual(await rows(b.token),[{driver_id:b.driver,contractual_fee_cents:5990}]);
+ assert.deepEqual(await rows(a.token,'&driver_id=eq.'+b.driver),[]);
+ assert.deepEqual(await rows(passenger.token),[]);
+ assert.ok([401,403].includes((await call('/rest/v1/'+table)).status));
+ assert.ok([401,403].includes((await call('/rest/v1/'+table,{token:'invalid-token'})).status));
+ for(const [method,body] of [['POST',{driver_id:a.driver,contractual_fee_cents:4990}],['PATCH',{contractual_fee_cents:4990}],['DELETE',undefined]]){
+  assert.ok([401,403].includes((await call('/rest/v1/'+table+'?driver_id=eq.'+a.driver,{method,token:a.token,body})).status),'Client write was not denied');
+ }
+ assert.deepEqual(await rows(a.token),[{driver_id:a.driver,contractual_fee_cents:9990}]);
+ ok(await call('/rest/v1/pay_identity_profiles?id=eq.'+a.profile,{method:'PATCH',key:admin,body:{active:false}}),[200,204]);
+ assert.deepEqual(await rows(a.token),[]);
+ assert.deepEqual(await rows(b.token),[{driver_id:b.driver,contractual_fee_cents:5990}]);
+ console.log('PAY115_AUTH_AND_OWN_DRIVER_RLS_OK');
+}
+run().catch(()=>{console.error('PAY115_IDENTITY_PROOF_FAILED');process.exitCode=1;});

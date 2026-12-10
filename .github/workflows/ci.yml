@@ -150,3 +150,19 @@ jobs:
           path: artifacts/panel-hml/*.png
           if-no-files-found: error
           retention-days: 14
+
+  supabase-identity-hml:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Verify real local Auth and own-driver RLS (disposable only)
+        run: |
+          bash -n lab/supabase-identity/run.sh
+          node --check lab/supabase-identity/prove.mjs
+          bash lab/supabase-identity/run.sh
