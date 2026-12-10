@@ -111,50 +111,95 @@ def inspect(db,previous,monthly):
         "RECURSO_MENSALIDADE_9990":new[0]==1,"NOTIFICACOES_MENSALIDADE_9990":new[1],
         "NOTIFICACOES_OUTROS_RECURSOS":total-old[1]-new[1],
         "CONSULTAS_MENSALIDADE_9990":count("SELECT COUNT(*) FROM mp_hml_lookup_claims WHERE resource_key=?",(new[2],)),
-        "RESULTADOS_MENSALIDADE_9990":count("SELECT COUNT(*) FROM mp_hml_lookup_results WHERE resource_key=?",(new[2],))}
+        "RESULTADOS_MENSALIDADE_9990":count("SELECT COUNT(*) FROM mp_hml_lookup_results r JOIN mp_hml_lookup_claims c ON c.token=r.token WHERE c.resource_key=?",(new[2],))}
 
 def self_test():
+    # Exact inbox/journal DDL extracted from installed commit 53c0f2a6.
     with sqlite3.connect(":memory:") as db:
+        db.execute("PRAGMA foreign_keys=ON")
         db.executescript("""
-        CREATE TABLE mp_hml_webhook_resources(resource_key TEXT PRIMARY KEY,order_id TEXT);
-        CREATE TABLE mp_hml_webhook_deliveries(resource_key TEXT);
-        CREATE TABLE mp_hml_lookup_claims(resource_key TEXT);
-        CREATE TABLE mp_hml_lookup_results(resource_key TEXT);
+CREATE TABLE IF NOT EXISTS mp_hml_webhook_resources(
+ resource_key TEXT PRIMARY KEY NOT NULL CHECK(length(resource_key)=64 AND resource_key NOT GLOB '*[^0-9a-f]*'),
+ order_id TEXT NOT NULL CHECK(length(order_id) BETWEEN 4 AND 80 AND upper(substr(order_id,1,3))='ORD' AND order_id NOT GLOB '*[^A-Za-z0-9]*'),
+ created_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS mp_hml_webhook_deliveries(
+ delivery_key TEXT PRIMARY KEY NOT NULL CHECK(length(delivery_key)=64 AND delivery_key NOT GLOB '*[^0-9a-f]*'),
+ resource_key TEXT NOT NULL REFERENCES mp_hml_webhook_resources(resource_key),
+ created_at TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS mp_hml_webhook_deliveries_resource ON mp_hml_webhook_deliveries(resource_key);
+CREATE TRIGGER IF NOT EXISTS mp_hml_resource_no_update BEFORE UPDATE ON mp_hml_webhook_resources BEGIN SELECT RAISE(ABORT,'webhook resource immutable'); END;
+CREATE TRIGGER IF NOT EXISTS mp_hml_resource_no_delete BEFORE DELETE ON mp_hml_webhook_resources BEGIN SELECT RAISE(ABORT,'webhook resource immutable'); END;
+CREATE TRIGGER IF NOT EXISTS mp_hml_resource_no_replace BEFORE INSERT ON mp_hml_webhook_resources WHEN EXISTS(SELECT 1 FROM mp_hml_webhook_resources WHERE resource_key=NEW.resource_key) BEGIN SELECT RAISE(ABORT,'webhook resource immutable'); END;
+CREATE TRIGGER IF NOT EXISTS mp_hml_delivery_no_update BEFORE UPDATE ON mp_hml_webhook_deliveries BEGIN SELECT RAISE(ABORT,'webhook delivery immutable'); END;
+CREATE TRIGGER IF NOT EXISTS mp_hml_delivery_no_delete BEFORE DELETE ON mp_hml_webhook_deliveries BEGIN SELECT RAISE(ABORT,'webhook delivery immutable'); END;
+CREATE TRIGGER IF NOT EXISTS mp_hml_delivery_no_replace BEFORE INSERT ON mp_hml_webhook_deliveries WHEN EXISTS(SELECT 1 FROM mp_hml_webhook_deliveries WHERE delivery_key=NEW.delivery_key) BEGIN SELECT RAISE(ABORT,'webhook delivery immutable'); END;
+  CREATE TABLE IF NOT EXISTS mp_hml_lookup_claims(
+ resource_key TEXT NOT NULL REFERENCES mp_hml_webhook_resources(resource_key),
+ attempt_no INTEGER NOT NULL CHECK(attempt_no>0),
+ token TEXT NOT NULL UNIQUE,
+ generation INTEGER NOT NULL CHECK(generation>0),
+ claimed_ms INTEGER NOT NULL CHECK(claimed_ms>=0),
+ expires_ms INTEGER NOT NULL CHECK(expires_ms=claimed_ms+30000),
+ PRIMARY KEY(resource_key,attempt_no));
+CREATE TABLE IF NOT EXISTS mp_hml_lookup_results(
+ token TEXT PRIMARY KEY NOT NULL REFERENCES mp_hml_lookup_claims(token),
+ outcome TEXT NOT NULL CHECK(outcome IN('inspection_recorded','manual_review','retry_required')),
+ completed_ms INTEGER NOT NULL CHECK(completed_ms>=0));
+CREATE TRIGGER IF NOT EXISTS mp_lookup_claim_guard BEFORE INSERT ON mp_hml_lookup_claims WHEN NEW.generation<>(SELECT count(*) FROM mp_hml_webhook_deliveries WHERE resource_key=NEW.resource_key) OR NEW.attempt_no<>(SELECT coalesce(max(attempt_no),0)+1 FROM mp_hml_lookup_claims WHERE resource_key=NEW.resource_key) OR EXISTS(SELECT 1 FROM mp_hml_lookup_claims WHERE token=NEW.token) BEGIN SELECT RAISE(ABORT,'lookup claim conflict'); END;
+CREATE TRIGGER IF NOT EXISTS mp_lookup_result_guard BEFORE INSERT ON mp_hml_lookup_results WHEN NOT EXISTS(SELECT 1 FROM mp_hml_lookup_claims c WHERE c.token=NEW.token AND NEW.completed_ms>=c.claimed_ms AND NEW.completed_ms<c.expires_ms AND c.attempt_no=(SELECT max(attempt_no) FROM mp_hml_lookup_claims WHERE resource_key=c.resource_key)) OR EXISTS(SELECT 1 FROM mp_hml_lookup_results WHERE token=NEW.token) BEGIN SELECT RAISE(ABORT,'lookup result conflict'); END;
+CREATE TRIGGER IF NOT EXISTS mp_lookup_claim_no_update BEFORE UPDATE ON mp_hml_lookup_claims BEGIN SELECT RAISE(ABORT,'lookup claim immutable'); END;
+CREATE TRIGGER IF NOT EXISTS mp_lookup_claim_no_delete BEFORE DELETE ON mp_hml_lookup_claims BEGIN SELECT RAISE(ABORT,'lookup claim immutable'); END;
+CREATE TRIGGER IF NOT EXISTS mp_lookup_result_no_update BEFORE UPDATE ON mp_hml_lookup_results BEGIN SELECT RAISE(ABORT,'lookup result immutable'); END;
+CREATE TRIGGER IF NOT EXISTS mp_lookup_result_no_delete BEFORE DELETE ON mp_hml_lookup_results BEGIN SELECT RAISE(ABORT,'lookup result immutable'); END;
         """)
         old,new=("123","456","ORDOLD"),("123","456","ORDNEW")
+        keys=[]
         for scope in (old,new):
             k=digest(["apois-pay","mp-orders-hml-resource-v1",*scope])
+            keys.append(k)
             if scope==new:
                 a=inspect(db,old,new)
                 assert a["NOTIFICACOES_PIX_50"]==1 and a["RECURSO_MENSALIDADE_9990"] is False
-            db.execute("INSERT INTO mp_hml_webhook_resources VALUES (?,?)",(k,scope[2]))
-            db.execute("INSERT INTO mp_hml_webhook_deliveries VALUES (?)",(k,))
+            db.execute("INSERT INTO mp_hml_webhook_resources VALUES (?,?,?)",(k,scope[2],"2026-12-10T00:00:00Z"))
+            db.execute("INSERT INTO mp_hml_webhook_deliveries VALUES (?,?,?)",(digest(["delivery",k]),k,"2026-12-10T00:00:00Z"))
         a=inspect(db,old,new)
         assert a["NOTIFICACOES_MENSALIDADE_9990"]==1 and a["RECURSO_MENSALIDADE_9990"] is True
-        assert a["NOTIFICACOES_OUTROS_RECURSOS"]==0 and a["CONSULTAS_MENSALIDADE_9990"]==0
-    print("PAY95_SELF_TEST_OK")
+        assert a["NOTIFICACOES_OUTROS_RECURSOS"]==0 and a["CONSULTAS_MENSALIDADE_9990"]==0 and a["RESULTADOS_MENSALIDADE_9990"]==0
+        for i,key in enumerate(keys):
+            token="00000000-0000-4000-8000-"+str(i+1).zfill(12)
+            db.execute("INSERT INTO mp_hml_lookup_claims VALUES (?,?,?,?,?,?)",(key,1,token,1,1000,31000))
+            db.execute("INSERT INTO mp_hml_lookup_results VALUES (?,?,?)",(token,"inspection_recorded",2000))
+            result=inspect(db,old,new)
+            assert result["CONSULTAS_MENSALIDADE_9990"]==i and result["RESULTADOS_MENSALIDADE_9990"]==i
+    print("PAY96_SELF_TEST_REAL_SCHEMA_OK")
 
 def main():
     self_test()
+    if __import__("sys").argv[1:] == ["--self-test"]:
+        return
+    require(not __import__("sys").argv[1:], "ARGUMENTS_NOT_ALLOWED")
     require(os.geteuid()==0,"ROOT_REQUIRED")
     require(subprocess.check_output(["hostname","-s"],text=True).strip()=="apois-cartografia-hml","UNEXPECTED_HOST")
     old=verified_scope()
     monthly=monthly_scope(old)
-    print("PAY95_RESERVA_E_RECIBO_COMPATIVEIS")
+    print("PAY96_RESERVA_E_RECIBO_COMPATIVEIS")
     with sqlite3.connect(DB.as_uri()+"?mode=ro",uri=True,timeout=5) as db:
         db.execute("PRAGMA query_only=ON")
         db.execute("BEGIN")
         result=inspect(db,old,monthly)
     for k,v in result.items():
         print(k+"="+(str(v).lower() if isinstance(v,bool) else str(v)))
-    print("PAY95_VERIFICACAO_CONCLUIDA")
+    print("PAY96_VERIFICACAO_CONCLUIDA")
 
 if __name__=="__main__":
     try:
         main()
     except Blocked as e:
-        print("PAY95_BLOCKED:"+str(e))
+        print("PAY96_BLOCKED:"+str(e))
+        raise SystemExit(1)
+    except sqlite3.Error as e:
+        print("PAY96_BLOCKED:SQLITE_"+getattr(e,"sqlite_errorname","ERROR"))
         raise SystemExit(1)
     except Exception:
-        print("PAY95_BLOCKED:READ_ONLY_VERIFICATION_FAILED")
+        print("PAY96_BLOCKED:READ_ONLY_VERIFICATION_FAILED")
         raise SystemExit(1)
