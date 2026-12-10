@@ -75,3 +75,40 @@ test('existing refund declaration invalidates the cancellation preview',()=>{
   assert.equal(p.additionalPixCents,0);
  }finally{f.lab.close();}
 });
+
+test('proposal is persisted as audited non-authorizing bilateral acknowledgment, replay safe',()=>{
+ const f=setup();
+ try{
+  const rev=ctx('reviewer',242000);
+  const recorded=f.lab.recordCancellationProposal(f.rideId,'hml-proposal',f.input,rev);
+  const proposal=recorded.cancellationProposal;
+  assert.equal(proposal.proposedRefundCents,2180);
+  assert.equal(proposal.authorization,false);
+  assert.deepEqual(f.lab.recordCancellationProposal(f.rideId,'hml-proposal',f.input,rev),recorded);
+  assert.throws(()=>f.lab.recordCancellationProposal(f.rideId,'hml-proposal-other',{...f.input,expectedVersion:recorded.version},rev));
+  assert.throws(()=>f.lab.acknowledgeCancellationProposal(f.rideId,'hml-wrong','hml-proposal',recorded.version,{...ctx('driver',243000),actorId:'hml-other'}));
+  assert.throws(()=>f.lab.acknowledgeCancellationProposal(f.rideId,'hml-review','hml-proposal',recorded.version,rev));
+  const driver=f.lab.acknowledgeCancellationProposal(f.rideId,'hml-driver-ack','hml-proposal',recorded.version,ctx('driver',243000));
+  assert.throws(()=>f.lab.acknowledgeCancellationProposal(f.rideId,'hml-driver-again','hml-proposal',driver.version,ctx('driver',244000)));
+  assert.throws(()=>f.lab.acknowledgeCancellationProposal(f.rideId,'hml-stale','hml-proposal',recorded.version,ctx('passenger',244000)));
+  const both=f.lab.acknowledgeCancellationProposal(f.rideId,'hml-passenger-ack','hml-proposal',driver.version,ctx('passenger',244000));
+  assert.equal(both.cancellationProposal.passengerAcceptedAt,244000);
+  assert.equal(both.cancellationProposal.driverAcceptedAt,243000);
+  assert.equal(both.paymentStatus,'REVIEW_REQUIRED');assert.equal(both.refund,null);
+  assert.equal(both.cancellationProposal.authorization,false);
+  assert.equal(f.lab.history(f.rideId,rev).at(-1).details.bothAcknowledged,true);
+  assert.throws(()=>f.lab.reportRefund(f.rideId,'hml-partial','2180',ctx('driver',245000)));
+  assert.throws(()=>f.lab.reportRefund(f.rideId,'hml-partial-number',2180,ctx('driver',245000)));
+ }finally{f.lab.close();}
+});
+test('intervening refund declaration or late claim invalidates pending proposal',()=>{
+ for(const action of ['refund','late']){
+ const f=setup();try{
+ const recorded=f.lab.recordCancellationProposal(f.rideId,'hml-proposal',f.input,ctx('reviewer',242000));
+ const next=action==='refund'?f.lab.reportRefund(f.rideId,'hml-full-refund',2500,ctx('driver',243000)):
+   f.lab.reportPayment(f.rideId,'hml-late',ctx('passenger',243000));
+ assert.throws(()=>f.lab.acknowledgeCancellationProposal(f.rideId,'hml-ack','hml-proposal',next.version,ctx('driver',244000)));
+ assert.equal(f.lab.read(f.rideId,ctx('reviewer',245000)).cancellationProposal.driverAcceptedAt,null);
+ }finally{f.lab.close();}
+ }
+});

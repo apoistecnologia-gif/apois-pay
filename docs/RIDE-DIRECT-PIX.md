@@ -78,3 +78,7 @@ A migration 023 impede a coexistência de uma tarifa direta e uma compensação 
 
 ### Correção de contrato assíncrono PG
 Na primeira CI da prévia, a autorização de motorista foi corretamente negada antes da transação, mas a exceção síncrona escapou de assert.rejects. O método PG previewCancellation agora é explicitamente async, preservando a mesma autorização e o teste original. Acrescentados testes SQLite de recebimento tardio e devolução já declarada, ambos sem proposta de segunda devolução/cobrança. CI da correção pendente.
+
+
+## Registro e reconhecimento bilateral de proposta — HML
+A proposta de conciliação pode ser registrada uma única vez pelo revisor, por evento auditável no mesmo ciclo da corrida e vinculada à versão, TXID e referência de evidência. Cada parte vinculada pode reconhecer a proposta uma vez; replay idêntico preserva o resultado histórico. Qualquer evento intermediário que não seja reconhecimento esperado invalida o reconhecimento seguinte. O registro histórico continua visível, não é autorização vigente. Mesmo com reconhecimento bilateral, o estado permanece REVIEW_REQUIRED, sem retenção autorizada, sem execução financeira, sem declaração de devolução parcial; o caminho de devolução integral anterior continua separado. Não há endpoint ou identidade real. Garantias de aplicação HML, não de segurança contra um host de banco privilegiado; endurecimento SQL de proposta e fluxo de declaração parcial ainda pendentes. CI candidata.

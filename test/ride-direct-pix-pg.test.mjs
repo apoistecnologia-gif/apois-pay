@@ -186,3 +186,25 @@ test('PG paid cancellation preview is balanced, reviewer-only, version-bound and
  await assert.rejects(lab.previewCancellation(rideId,input,ctx('driver',242000)));
  }finally{await lab.close();}
 });
+
+test('PG persisted proposal: concurrent replay and bilateral acknowledgment never authorize funds',{skip:!enabled},async()=>{
+ const lab=openPgRideDirectPixLab(config()),rideId='hml-pg-proposal-ride';
+ try{
+ await lab.createRide(ride(rideId,'hml-pg-proposal-request'),ctx('system',0));
+ await lab.acceptDriver(rideId,'hml-pg-proposal-accept',key(),ctx('driver',1000));
+ await lab.passengerReady(rideId,'hml-pg-proposal-ready',ctx('passenger',2000));
+ await lab.reportPayment(rideId,'hml-pg-proposal-report',ctx('passenger',3000));
+ await lab.driverConfirmPayment(rideId,'hml-pg-proposal-receipt',3775,ctx('driver',4000));
+ const cancelled=await lab.cancel(rideId,'hml-pg-proposal-cancel','USER_CANCEL',ctx('passenger',241000));
+ const input={expectedVersion:cancelled.version,policyDisclosed:true,phase:'APPROACHING',
+ evidence:{evidenceId:'hml-pg-proposal-evidence',rideId,driverId:actors.driver,verified:true,routeConsistent:true,noDriverFault:true,distanceM:2400,travelMs:240000,observedAt:241000}};
+ const results=await Promise.all(Array.from({length:3},()=>lab.recordCancellationProposal(rideId,'hml-pg-proposal',input,ctx('reviewer',242000))));
+ assert.ok(results.every(x=>x.version===results[0].version&&x.cancellationProposal.proposedRefundCents===3455));
+ const driver=await lab.acknowledgeCancellationProposal(rideId,'hml-pg-proposal-driver','hml-pg-proposal',results[0].version,ctx('driver',243000));
+ await assert.rejects(lab.acknowledgeCancellationProposal(rideId,'hml-pg-proposal-stale','hml-pg-proposal',results[0].version,ctx('passenger',244000)));
+ const both=await lab.acknowledgeCancellationProposal(rideId,'hml-pg-proposal-passenger','hml-pg-proposal',driver.version,ctx('passenger',244000));
+ assert.equal(both.cancellationProposal.authorization,false);assert.equal(both.paymentStatus,'REVIEW_REQUIRED');assert.equal(both.refund,null);
+ assert.equal((await lab.history(rideId,ctx('reviewer',245000))).at(-1).details.bothAcknowledged,true);
+ await assert.rejects(lab.reportRefund(rideId,'hml-pg-proposal-partial',3455,ctx('driver',245000)));
+ }finally{await lab.close();}
+});

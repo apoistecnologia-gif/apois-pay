@@ -119,6 +119,7 @@ export function openRideDirectPixLab({ mode, path = ':memory:' } = {}) {
     reviewReason: ride.reviewReason,
     cancel: ride.cancel,
     refund: ride.refund ? structuredClone(ride.refund) : null,
+    cancellationProposal: ride.cancellationProposal ? structuredClone(ride.cancellationProposal) : null,
     bankVerified: false,
     custody: false,
     commissionCents: 0,
@@ -413,6 +414,39 @@ export function openRideDirectPixLab({ mode, path = ':memory:' } = {}) {
         const ride = get(rideId);
         check(ride, 'Corrida não encontrada');
         return previewRideCancellationSettlement(ride, input, ctx);
+      });
+    },
+
+    recordCancellationProposal(rideId, eventId, input, ctx) {
+      return execute(rideId, { eventId, type: 'CANCELLATION_PROPOSAL_RECORDED', input }, ctx, ride => {
+        check(ctx.role === 'reviewer', 'Somente revisor HML');
+        check(!ride.cancellationProposal, 'Proposta já registrada; revisão manual necessária');
+        const proposal = previewRideCancellationSettlement(ride, input, ctx);
+        check(proposal.status === 'HML_PROPOSAL_ONLY', 'Conciliação incerta; revisão manual necessária');
+        ride.cancellationProposal = {
+          ...proposal, proposalId: eventId, recordedVersion: ride.version + 1,
+          recordedAt: ctx.now, evidenceId: input.evidence?.evidenceId ?? null,
+          driverAcceptedAt: null, passengerAcceptedAt: null
+        };
+        return { proposal: structuredClone(ride.cancellationProposal), authorization: false };
+      });
+    },
+
+    acknowledgeCancellationProposal(rideId, eventId, proposalId, expectedVersion, ctx) {
+      return execute(rideId, { eventId, type: 'CANCELLATION_PROPOSAL_ACKNOWLEDGED', proposalId, expectedVersion }, ctx, ride => {
+        check(ctx.role === 'driver' || ctx.role === 'passenger', 'Somente partes vinculadas');
+        const proposal = ride.cancellationProposal;
+        check(proposal && proposal.proposalId === proposalId && expectedVersion === ride.version &&
+          ride.rideStatus === 'CANCELLED' && ride.paymentStatus === 'REVIEW_REQUIRED' &&
+          !ride.refund && !ride.disputeReason && !ride.paymentClaimLate &&
+          ride.reviewReason === 'STATIC_QR_MAY_REMAIN_PAYABLE', 'Proposta indisponível ou desatualizada');
+        const acknowledgments = Number(proposal.driverAcceptedAt !== null) + Number(proposal.passengerAcceptedAt !== null);
+        check(ride.version === proposal.recordedVersion + acknowledgments, 'Proposta invalidada por evento posterior');
+        const field = ctx.role === 'driver' ? 'driverAcceptedAt' : 'passengerAcceptedAt';
+        check(proposal[field] === null, 'Parte já reconheceu a proposta');
+        proposal[field] = ctx.now;
+        return { proposalId, bothAcknowledged: proposal.driverAcceptedAt !== null && proposal.passengerAcceptedAt !== null,
+          authorization: false, transferExecuted: false, bankVerified: false };
       });
     },
 
