@@ -106,3 +106,7 @@ Migration 026 preserva primeira declaração de pagamento/recebimento, sinaliza�
 
 ## Contrato de consulta Motorista — candidato HML
 A fronteira de ator oferece driverStatus, uma projeção mínima do estado financeiro da corrida para motorista vinculado. Não entrega identidade do passageiro, chave Pix, BR Code, TXID, detalhes de devolução ou autorização de iniciar a corrida. Distingue aguardar pagamento, conferir banco próprio, aguardar PIN físico e revisão de cancelamento; declaração não equivale a confirmação bancária. O contrato é local, sem HTTP, credenciais reais ou integração com Superapp. Consulta de branch do Superapp confirmou ad2a09d8ec9d80d5012db5a4c57b9561f77222a4; nenhum arquivo foi modificado naquele repositório. Antes de integração efetiva, comprovar ambiente segregado, identidade/RLS/ACL, titularidade e gates do proprietário. CI candidata.
+
+
+## Prova HTTP descartável do contrato Motorista — candidata
+Fixture exclusiva de testes em test/fixtures/ride-direct-pix-driver-http.mjs: listener efêmero 127.0.0.1, somente GET de status, sessão HML opaca do host, rejeição de origem/browser, corpo, query e rotas antigas, resposta sem cache e sem detalhes sensíveis. Teste de ponta a ponta com SQLite em memória, dois motoristas e duas corridas, estados até cancelamento e revogação. Não é API instalada, não usa identidade Supabase, não publica rota e não modifica Superapp. O serviço VPS existente 3215 continua no escopo original e não contém esta fixture. Gate de integração real permanece fechado.
