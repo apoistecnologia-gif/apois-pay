@@ -108,6 +108,7 @@ export function openPgRideDirectPixLab({ mode, password } = {}) {
       check(prior.rows[0].fingerprint === fingerprint, 'Conflito de idempotência');
       return prior.rows[0].data.result;
     }
+    check(ctx.now >= current.updatedAt, 'Evento anterior ao estado atual');
     const next = structuredClone(current);
     const details = transition(next);
     next.version = current.version + 1;
@@ -178,6 +179,7 @@ export function openPgRideDirectPixLab({ mode, password } = {}) {
     acceptDriver(rideId, eventId, keySnapshot, ctx) {
       return execute(rideId, { eventId, type: 'DRIVER_ACCEPTED', keySnapshot }, ctx, ride => {
         check(ctx.role === 'driver', 'Somente motorista pode aceitar');
+        check(ctx.actorId !== ride.passengerId, 'Passageiro não pode aceitar a própria corrida');
         if (ride.rideStatus === 'DRIVER_ACCEPTED' && ride.driverId === ctx.actorId) {
           check(hash(ride.keySnapshot) === hash(keySnapshot), 'Snapshot da chave não pode ser alterado');
           return { repeatedAcceptance: true };
@@ -208,12 +210,13 @@ export function openPgRideDirectPixLab({ mode, password } = {}) {
         check(ride.rideStatus === 'DRIVER_ACCEPTED' && ride.driverId !== null, 'Pix exige motorista aceito');
         check(ride.keySnapshot?.verified === true && ride.keySnapshot.ownerId === ride.driverId, 'Destinatário não validado');
         const txid = 'APOIS' + hash(ride.rideId).slice(0, 20).toUpperCase();
-        assertSyntheticRidePixSnapshot(brCode, { ...ride.keySnapshot, txid, amountCents: ride.fareCents });
-        ride.txid = txid;
-        ride.brCode = syntheticRideBrCode({
+        const brCode = syntheticRideBrCode({
           key: ride.keySnapshot.key, txid, amountCents: ride.fareCents,
           holderName: ride.keySnapshot.holderName, city: ride.keySnapshot.city
         });
+        assertSyntheticRidePixSnapshot(brCode, { ...ride.keySnapshot, txid, amountCents: ride.fareCents });
+        ride.txid = txid;
+        ride.brCode = brCode;
         ride.passengerReadyAt = ctx.now;
         ride.paymentCreatedAt = ctx.now;
         ride.paymentStatus = 'PIX_PRESENTED';

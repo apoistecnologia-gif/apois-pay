@@ -200,3 +200,20 @@ test('CRC16 confere com o vetor oficial de QR estático do Manual Pix BCB 2.10.0
   assert.equal(vector.slice(-4), '1D3D');
   assert.equal(crc16(vector.slice(0, -4)), '1D3D');
 });
+
+test('SQLite rejects self-acceptance and out-of-order new events without changing the ride', () => {
+  const lab = openRideDirectPixLab({ mode:'simulation_only' });
+  try {
+    create(lab);
+    assert.throws(() => lab.acceptDriver('hml-ride-1','hml-self-accept',{...key(),ownerId:actors.passenger},ctx('driver',2000,{actorId:actors.passenger})),/própria corrida/);
+    assert.equal(lab.read('hml-ride-1',ctx('passenger')).driverId,null);
+    accept(lab);
+    assert.throws(()=>ready(lab,'hml-stale-ready',1999),/anterior/);
+    assert.equal(lab.read('hml-ride-1',ctx('passenger')).paymentStatus,'NOT_CREATED');
+    const actual=ready(lab);
+    assert.equal(actual.paymentStatus,'PIX_PRESENTED');
+    // Identical event replay still returns original result without mutating time.
+    assert.deepEqual(ready(lab,'hml-ready-1',1000),actual);
+    assert.equal(lab.history('hml-ride-1',ctx('passenger')).length,2);
+  } finally {lab.close();}
+});

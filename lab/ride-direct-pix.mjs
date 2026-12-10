@@ -146,6 +146,7 @@ export function openRideDirectPixLab({ mode, path = ':memory:' } = {}) {
       check(prior.fingerprint === fingerprint, 'Conflito de idempotência');
       return JSON.parse(prior.data).result;
     }
+    check(ctx.now >= current.updatedAt, 'Evento anterior ao estado atual');
     const next = structuredClone(current);
     const details = transition(next);
     next.version = current.version + 1;
@@ -206,6 +207,7 @@ export function openRideDirectPixLab({ mode, path = ':memory:' } = {}) {
     acceptDriver(rideId, eventId, keySnapshot, ctx) {
       return execute(rideId, { eventId, type: 'DRIVER_ACCEPTED', keySnapshot }, ctx, ride => {
         check(ctx.role === 'driver', 'Somente o motorista aceito pode executar este evento');
+        check(ctx.actorId !== ride.passengerId, 'Passageiro não pode aceitar a própria corrida');
         if (ride.rideStatus === 'DRIVER_ACCEPTED' && ride.driverId === ctx.actorId) {
           check(hash(ride.keySnapshot) === hash(keySnapshot), 'Snapshot da chave não pode ser alterado');
           return { repeatedAcceptance: true };

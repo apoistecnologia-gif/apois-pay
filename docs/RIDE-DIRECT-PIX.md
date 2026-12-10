@@ -56,3 +56,5 @@ Banco Central do Brasil, Manual de Padrões para Iniciação do Pix, versão 2.1
 
 ## Validação independente do perfil sintético
 O decoder estrito verifica TLV, comprimentos, ordem e unicidade dos campos, CRC16 por algoritmo independente, moeda BRL, chave exclusivamente .invalid, valor em centavos e TXID. SQLite e PostgreSQL conferem o resultado contra o snapshot de tarifa, chave, TXID, nome e cidade antes de persistir e antes de apresentar o BR Code. CRC válido não basta para autorizar valor ou destinatário divergente. Este parser é apenas para o perfil HML atual, não um validador Pix geral. Fixtures antigas com campo 01 não são aceitas para nova apresentação; não reemitir nem alterar snapshot para tentar corrigi-las. Não há QR visual, validação DICT, autorização bancária ou produção.
+
+Eventos novos com timestamp anterior ao último estado são rejeitados; replay idêntico mantém resultado histórico. O mesmo identificador não pode atuar como passageiro e motorista da própria corrida. Essas guardas são HML e não substituem autenticação real nem RLS.

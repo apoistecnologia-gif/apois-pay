@@ -19,9 +19,12 @@ test('PostgreSQL HML: concurrent create/accept/ready, one immutable Pix, driver 
   try {
     const created = await Promise.all(Array.from({ length: 5 }, () => lab.createRide(ride(), ctx('system'))));
     assert.ok(created.every(x => x.rideId === created[0].rideId && x.fareCents === 3775));
+    await assert.rejects(lab.acceptDriver('hml-pg-ride-1','hml-pg-self-accept',{...key(),ownerId:actors.passenger},ctx('driver',2000,{actorId:actors.passenger})),/própria corrida/);
     const accepted = await Promise.all(Array.from({ length: 5 }, () =>
       lab.acceptDriver('hml-pg-ride-1', 'hml-pg-accept', key(), ctx('driver', 2000))));
     assert.ok(accepted.every(x => x.driverId === actors.driver));
+    await assert.rejects(lab.passengerReady('hml-pg-ride-1','hml-pg-stale-ready',ctx('passenger',1999)),/anterior/);
+    assert.equal((await lab.read('hml-pg-ride-1',ctx('passenger'))).paymentStatus,'NOT_CREATED');
     const ready = await Promise.all(Array.from({ length: 5 }, () =>
       lab.passengerReady('hml-pg-ride-1', 'hml-pg-ready', ctx('passenger', 3000))));
     assert.ok(ready.every(x => x.txid === ready[0].txid));
