@@ -38,3 +38,33 @@ test('commercial read derives R$99.90 and provider reference, never adopts R$50 
  assert.equal((await readMercadoPagoMonthlyOrder(config,input,async()=>assert.fail('unexpected request'))).assessment,'monthly_reference_mismatch');
  assert.equal((await readMercadoPagoMonthlyOrder(c,{...input,provider:'c6bank'},async()=>assert.fail('unexpected request'))).assessment,'monthly_contract_invalid');
 });
+
+test('monthly read distinguishes explicit paid amounts from accredited status alone',async()=>{
+ const input={partnerId:'hml-read-driver',period:'2026-12',dueDate:'2026-12-15',planId:'driver',provider:'mercadopago'};
+ const e={...expected,reference:monthlyOrdersTerms(input).external_reference},c={...config,expected:e};
+ const full=await readMercadoPagoMonthlyOrder(c,input,reply(sample(e,'99.90')));
+ assert.equal(full.assessment,'credited_shape_only');assert.equal(full.paidAmountsExplicitMatch,true);
+ for(const mutate of [
+  a=>delete a.total_paid_amount,
+  a=>delete a.transactions.payments[0].paid_amount,
+  a=>{delete a.total_paid_amount;delete a.transactions.payments[0].paid_amount;}
+ ]){
+  const a=sample(e,'99.90');mutate(a);
+  const r=await readMercadoPagoMonthlyOrder(c,input,reply(a));
+  assert.equal(r.assessment,'credited_shape_only');assert.equal(r.paidAmountsExplicitMatch,false);
+ }
+ for(const mutate of [
+  a=>a.total_paid_amount='99.89',
+  a=>a.transactions.payments[0].paid_amount='100.00',
+  a=>a.live_mode=true,
+  a=>{a.status='processing';a.status_detail='in_process';Object.assign(a.transactions.payments[0],{status:'processing',status_detail:'in_process'});}
+ ]){
+  const a=sample(e,'99.90');mutate(a);
+  const r=await readMercadoPagoMonthlyOrder(c,input,reply(a));
+  assert.equal(r.paidAmountsExplicitMatch,false);
+  assert.notEqual(r.assessment,'credited_shape_only');
+ }
+ for(const k of ['environmentVerified','bankAuthenticated','productionEnabled','orderCreated','settled','accessGranted'])assert.equal(full[k],false);
+ const fixture=await readMercadoPagoTestOrder(config,reply(sample()));
+ assert.equal(Object.hasOwn(fixture,'paidAmountsExplicitMatch'),false);
+});

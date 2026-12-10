@@ -62,6 +62,11 @@ export function inspectTestPixOrder(order,expected){
 }
 export function inspectMonthlyPixOrder(order,expected,input){
  const terms=monthlyOrdersTerms(input);
- if(expected?.reference!==terms.external_reference)return inspectPixOrderShape(null,expected,terms.total_amount);
- return inspectPixOrderShape(order,expected,terms.total_amount);
+ const result=inspectPixOrderShape(expected?.reference===terms.external_reference?order:null,expected,terms.total_amount);
+ // A status label alone is not explicit evidence of the amounts paid.
+ // This is a shape comparison only; it never authorizes settlement or access.
+ const paidAmountsExplicitMatch=result.assessment==='credited_shape_only'&&
+   Object.hasOwn(order,'total_paid_amount')&&order.total_paid_amount===terms.total_amount&&
+   Object.hasOwn(order.transactions.payments[0],'paid_amount')&&order.transactions.payments[0].paid_amount===terms.payment_amount;
+ return {...result,paidAmountsExplicitMatch};
 }

@@ -39,7 +39,7 @@ async function readOrder(config,inspect,request){
   let order;try{order=JSON.parse(Buffer.concat(chunks).toString('utf8'));}catch{return result('response_invalid');}
   if(!order||typeof order!=='object'||Array.isArray(order))return result('response_invalid');
   const verified=inspect(order,e);
-  return result(verified.assessment,{identityFieldsMatch:matchingIdentity(order,e),sandboxTicketHint:sandboxHint(order)});
+  return result(verified.assessment,{identityFieldsMatch:matchingIdentity(order,e),sandboxTicketHint:sandboxHint(order),...(Object.hasOwn(verified,'paidAmountsExplicitMatch')?{paidAmountsExplicitMatch:verified.paidAmountsExplicitMatch===true}:{})});
  }catch{return result('transport_or_response_error');}
 }
 // Test credential origin is a human/configuration attestation, not provider proof.
