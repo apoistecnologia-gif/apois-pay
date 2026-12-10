@@ -94,3 +94,7 @@ Novo trilho de declaração, não de execução: somente motorista vinculado dec
 
 ## Exceções posteriores ao cancelamento — candidata HML
 Pagamento tardio ou contestação após devolução integral declarada/reconhecida reabre REVIEW_REQUIRED, preservando a devolução histórica. A primeira declaração de pagamento e recebimento não é sobrescrita por alegações posteriores; valores alegados adicionais ficam no evento append-only, não são somados como crédito bancário. O caminho ordinário de declaração integral recusa valor divergente da tarifa, pagamento tardio e disputa, além de declarações anteriores. Essas situações exigem revisão manual específica (não representam perda do direito à devolução). Sem nova cobrança, autorização, transferência ou confirmação bancária. Testes SQLite/PG e CI candidata. Ainda falta resolução administrativa específica, invariantes SQL dessas exceções e integração autenticada real.
+
+
+## Dossiê administrativo de exceções — HML somente leitura
+`exceptionReview` em SQLite/PG monta dossiê versionado da corrida em revisão, com classificação de exceções, declarações originais, devolução histórica e referências de eventos. Alegações tardias e adicionais aparecem separadamente; nunca somadas como saldo, pois podem descrever a mesma transferência. Revisor HML exclusivo; histórico lido sob transação, sequência validada e versão desatualizada recusada. Não há fechamento financeiro, autorização, segunda cobrança ou verificação bancária. Testes candidatos aguardam CI; revisão humana real e identidade/telemetria continuam pendentes.

@@ -291,5 +291,15 @@ test('PG late claim after acknowledged full refund preserves first amounts and r
  await assert.rejects(lab.reportRefund(rideId,'hml-pg-refund-exception-duplicate',3775,ctx('driver',246000)));
  await assert.rejects(lab.payment(rideId,ctx('passenger',246000)));
  assert.ok((await lab.reviewQueue(ctx('reviewer',246000))).some(x=>x.rideId===rideId));
+ const bundle=await lab.exceptionReview(rideId,late.version,ctx('reviewer',246000));
+ assert.deepEqual(bundle.flags,['LATE_PAYMENT','FULL_REFUND_DECLARED']);
+ assert.equal(bundle.firstDeclaredReceiptCents,3775);
+ assert.equal(bundle.fullRefund.amountCents,3775);
+ assert.equal(bundle.additionalReceiptClaims[0].claimedAmountCents,1000);
+ assert.equal(bundle.verifiedNetCents,null);assert.equal(bundle.authorization,false);
+ assert.equal(bundle.additionalPixCents,0);
+ assert.deepEqual(await lab.history(rideId,ctx('reviewer',246000)),events);
+ await assert.rejects(lab.exceptionReview(rideId,late.version-1,ctx('reviewer',246000)));
+ await assert.rejects(lab.exceptionReview(rideId,late.version,ctx('passenger',246000)));
  }finally{await lab.close();}
 });

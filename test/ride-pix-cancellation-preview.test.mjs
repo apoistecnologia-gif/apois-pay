@@ -186,3 +186,25 @@ test('uncertain receipt or disputed fare cannot use routine full refund declarat
   assert.throws(()=>f.lab.reportRefund(f.rideId,'hml-late-refund',2500,ctx('driver',244000)));
  }finally{f.lab.close();}
 });
+
+test('reviewer exception bundle is version-bound and never sums ambiguous claims',()=>{
+ const f=setup();try{
+  f.lab.reportRefund(f.rideId,'hml-full-refund',2500,ctx('driver',242000));
+  f.lab.acknowledgeRefund(f.rideId,'hml-full-ack',2500,ctx('passenger',243000));
+  f.lab.reportPayment(f.rideId,'hml-late-payment',ctx('passenger',244000));
+  f.lab.driverConfirmPayment(f.rideId,'hml-late-receipt-a',1200,ctx('driver',245000));
+  const state=f.lab.driverConfirmPayment(f.rideId,'hml-late-receipt-b',1200,ctx('driver',246000));
+  const rev=ctx('reviewer',247000),before=f.lab.history(f.rideId,rev);
+  const result=f.lab.exceptionReview(f.rideId,state.version,rev);
+  assert.deepEqual(result.flags,['LATE_PAYMENT','FULL_REFUND_DECLARED']);
+  assert.equal(result.firstDeclaredReceiptCents,2500);
+  assert.equal(result.fullRefund.amountCents,2500);
+  assert.equal(result.additionalReceiptClaims.length,2);
+  assert.ok(result.additionalReceiptClaims.every(x=>x.claimedAmountCents===1200&&x.bankVerified===false));
+  assert.equal(result.verifiedNetCents,null);assert.equal(result.authorization,false);assert.equal(result.additionalPixCents,0);
+  assert.deepEqual(f.lab.history(f.rideId,rev),before);
+  assert.deepEqual(f.lab.read(f.rideId,rev),state);
+  assert.throws(()=>f.lab.exceptionReview(f.rideId,state.version-1,rev));
+  assert.throws(()=>f.lab.exceptionReview(f.rideId,state.version,ctx('driver',247000)));
+ }finally{f.lab.close();}
+});

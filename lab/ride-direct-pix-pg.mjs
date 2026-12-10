@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto';
 import { syntheticRideBrCode } from './ride-direct-pix.mjs';
 import { assertSyntheticRidePixSnapshot } from './ride-direct-pix-validation.mjs';
 import { previewRideCancellationSettlement } from './ride-pix-cancellation-preview.mjs';
+import { buildRideExceptionReview } from './ride-pix-exception-review.mjs';
 
 const check = (value, message) => { if (!value) throw new Error(message); };
 const isId = value => typeof value === 'string' && /^hml-[A-Za-z0-9_-]{1,80}$/.test(value);
@@ -459,6 +460,15 @@ export function openPgRideDirectPixLab({ mode, password } = {}) {
           'Declaração parcial desatualizada ou divergente');
         claim.acknowledgedAt = ctx.now;
         return { partialRefundClaim: structuredClone(claim), requiresReview: true };
+      });
+    },
+
+    async exceptionReview(rideId, expectedVersion, ctx) {
+      check(ctx?.mode === mode && ctx.role === 'reviewer' && ctx.actorId === 'hml-reviewer', 'Revisor HML não autorizado');
+      return transaction(async client => {
+        const ride = await get(client, rideId, true);
+        const rows = await client.query('SELECT data FROM ' + events + ' WHERE ride_id=$1 ORDER BY seq', [rideId]);
+        return buildRideExceptionReview(ride, rows.rows.map(row=>row.data), expectedVersion, ctx);
       });
     },
 
