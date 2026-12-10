@@ -268,3 +268,28 @@ test('PG partial refund claims are version bound, bilateral, and never bank veri
  assert.equal(ack.partialRefundClaim.authorization,false);assert.equal(ack.paymentStatus,'REVIEW_REQUIRED');
  }finally{await lab.close();}
 });
+
+test('PG late claim after acknowledged full refund preserves first amounts and reopens review',{skip:!enabled},async()=>{
+ const lab=openPgRideDirectPixLab(config()),rideId='hml-pg-refund-exception';
+ try{
+ await lab.createRide(ride(rideId,'hml-pg-refund-exception-request'),ctx('system',0));
+ await lab.acceptDriver(rideId,'hml-pg-refund-exception-accept',key(),ctx('driver',1000));
+ await lab.passengerReady(rideId,'hml-pg-refund-exception-ready',ctx('passenger',2000));
+ await lab.reportPayment(rideId,'hml-pg-refund-exception-report',ctx('passenger',3000));
+ await lab.driverConfirmPayment(rideId,'hml-pg-refund-exception-receipt',3775,ctx('driver',4000));
+ await lab.cancel(rideId,'hml-pg-refund-exception-cancel','USER_CANCEL',ctx('passenger',241000));
+ await lab.reportRefund(rideId,'hml-pg-refund-exception-full',3775,ctx('driver',242000));
+ const closed=await lab.acknowledgeRefund(rideId,'hml-pg-refund-exception-ack',3775,ctx('passenger',243000));
+ const reports=await Promise.all(Array.from({length:3},()=>lab.reportPayment(rideId,'hml-pg-refund-exception-late',ctx('passenger',244000))));
+ assert.ok(reports.every(x=>x.version===reports[0].version&&x.paymentStatus==='REVIEW_REQUIRED'));
+ const late=await lab.driverConfirmPayment(rideId,'hml-pg-refund-exception-late-receipt',1000,ctx('driver',245000));
+ assert.equal(late.driverDeclaredAmountCents,3775);assert.equal(late.driverDeclaredAt,4000);assert.equal(late.paymentReportedAt,3000);
+ assert.deepEqual(late.refund,closed.refund);
+ assert.equal(late.reviewReason,'ADDITIONAL_RECEIPT_REQUIRES_RECONCILIATION');
+ const events=await lab.history(rideId,ctx('reviewer',246000));
+ assert.equal(events.at(-1).details.claimedAmountCents,1000);
+ await assert.rejects(lab.reportRefund(rideId,'hml-pg-refund-exception-duplicate',3775,ctx('driver',246000)));
+ await assert.rejects(lab.payment(rideId,ctx('passenger',246000)));
+ assert.ok((await lab.reviewQueue(ctx('reviewer',246000))).some(x=>x.rideId===rideId));
+ }finally{await lab.close();}
+});

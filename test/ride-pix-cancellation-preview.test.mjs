@@ -145,3 +145,44 @@ test('late payment and intervening events invalidate partial refund acknowledgme
  assert.throws(()=>f.lab.reportRefund(f.rideId,'hml-full-conflict',2500,ctx('driver',247000)));
  }finally{f.lab.close();}
 });
+
+test('late payment after full refund acknowledgment reopens review without rewriting original payment',()=>{
+ const f=setup();try{
+ const refunded=f.lab.reportRefund(f.rideId,'hml-full-refund',2500,ctx('driver',242000));
+ const closed=f.lab.acknowledgeRefund(f.rideId,'hml-full-ack',2500,ctx('passenger',243000));
+ const late=f.lab.reportPayment(f.rideId,'hml-late-second',ctx('passenger',244000));
+ assert.equal(late.paymentStatus,'REVIEW_REQUIRED');assert.equal(late.paymentClaimLate,true);
+ assert.equal(late.paymentReportedAt,3000);assert.deepEqual(late.refund,closed.refund);
+ const receipt=f.lab.driverConfirmPayment(f.rideId,'hml-late-second-receipt',1200,ctx('driver',245000));
+ assert.equal(receipt.driverDeclaredAmountCents,2500);assert.equal(receipt.driverDeclaredAt,4000);
+ assert.deepEqual(receipt.refund,closed.refund);
+ assert.equal(receipt.reviewReason,'ADDITIONAL_RECEIPT_REQUIRES_RECONCILIATION');
+ assert.equal(f.lab.history(f.rideId,ctx('reviewer',246000)).at(-1).details.claimedAmountCents,1200);
+ assert.equal(f.lab.reviewQueue(ctx('reviewer',246000)).length,1);
+ assert.throws(()=>f.lab.reportRefund(f.rideId,'hml-repeat-refund',2500,ctx('driver',246000)));
+ assert.throws(()=>f.lab.payment(f.rideId,ctx('passenger',246000)));
+ assert.equal(receipt.bankVerified,false);
+ }finally{f.lab.close();}
+});
+test('contest after full refund declaration preserves refund and prevents automatic acknowledgment',()=>{
+ const f=setup();try{
+ const refunded=f.lab.reportRefund(f.rideId,'hml-full-refund',2500,ctx('driver',242000));
+ const dispute=f.lab.dispute(f.rideId,'hml-refund-dispute','OTHER',ctx('passenger',243000));
+ assert.equal(dispute.paymentStatus,'REVIEW_REQUIRED');assert.deepEqual(dispute.refund,refunded.refund);
+ assert.throws(()=>f.lab.acknowledgeRefund(f.rideId,'hml-full-ack',2500,ctx('passenger',244000)));
+ assert.throws(()=>f.lab.reportRefund(f.rideId,'hml-full-repeat',2500,ctx('driver',244000)));
+ }finally{f.lab.close();}
+});
+test('uncertain receipt or disputed fare cannot use routine full refund declaration',()=>{
+ for(const options of [{received:2400},{received:2600},{dispute:true}]){
+  const f=setup(options);try{
+   assert.throws(()=>f.lab.reportRefund(f.rideId,'hml-uncertain-refund',options.received??2500,ctx('driver',242000)));
+   assert.equal(f.lab.read(f.rideId,ctx('reviewer',243000)).refund,null);
+  }finally{f.lab.close();}
+ }
+ const f=setup({report:false});try{
+  f.lab.reportPayment(f.rideId,'hml-late-first',ctx('passenger',242000));
+  f.lab.driverConfirmPayment(f.rideId,'hml-late-first-receipt',2500,ctx('driver',243000));
+  assert.throws(()=>f.lab.reportRefund(f.rideId,'hml-late-refund',2500,ctx('driver',244000)));
+ }finally{f.lab.close();}
+});

@@ -259,10 +259,14 @@ export function openRideDirectPixLab({ mode, path = ':memory:' } = {}) {
       return execute(rideId, { eventId, type: 'PAYMENT_REPORTED' }, ctx, ride => {
         check(ctx.role === 'passenger', 'Somente o passageiro pode informar que pagou');
         check(ride.txid && ride.brCode, 'Pix ainda não foi apresentado');
-        if (ride.rideStatus === 'CANCELLED' && ride.paymentStatus === 'REVIEW_REQUIRED') {
+        if (ride.rideStatus === 'CANCELLED' && ['REVIEW_REQUIRED','REFUND_DECLARED','REFUND_ACKNOWLEDGED'].includes(ride.paymentStatus)) {
+          const priorPaymentStatus = ride.paymentStatus;
           ride.paymentClaimLate = true;
-          ride.paymentReportedAt = ctx.now;
-          return { lateClaim: true, staticQrMayStillBePayable: true };
+          ride.paymentReportedAt ??= ctx.now;
+          ride.paymentStatus = 'REVIEW_REQUIRED';
+          if (ride.refund || ride.partialRefundClaim || ride.driverDeclaredAt !== null)
+            ride.reviewReason = 'LATE_PAYMENT_AFTER_PRIOR_DECLARATION';
+          return { lateClaim: true, priorPaymentStatus, staticQrMayStillBePayable: true, bankVerified: false };
         }
         check(ride.rideStatus === 'DRIVER_ACCEPTED' && ride.paymentStatus === 'PIX_PRESENTED', 'Pagamento não pode ser reportado neste estado');
         ride.paymentReportedAt = ctx.now;
@@ -277,10 +281,11 @@ export function openRideDirectPixLab({ mode, path = ':memory:' } = {}) {
         check(ride.txid && ride.brCode && isInt(amountCents) && amountCents > 0 && amountCents <= 1000000,
           'Declaração de recebimento inválida');
         if (ride.rideStatus === 'CANCELLED' && ride.paymentStatus === 'REVIEW_REQUIRED' && ride.paymentClaimLate) {
-          ride.driverDeclaredAt = ctx.now;
-          ride.driverDeclaredAmountCents = amountCents;
-          ride.reviewReason = 'LATE_PAYMENT_AFTER_CANCELLATION';
-          return { lateReceiptClaim: true, bankVerified: false };
+          const priorReceiptPreserved = ride.driverDeclaredAt !== null;
+          ride.driverDeclaredAt ??= ctx.now;
+          ride.driverDeclaredAmountCents ??= amountCents;
+          ride.reviewReason = priorReceiptPreserved ? 'ADDITIONAL_RECEIPT_REQUIRES_RECONCILIATION' : 'LATE_PAYMENT_AFTER_CANCELLATION';
+          return { lateReceiptClaim: true, claimedAmountCents: amountCents, priorReceiptPreserved, bankVerified: false };
         }
         check(ride.rideStatus === 'DRIVER_ACCEPTED' && ride.paymentStatus === 'PAYMENT_REPORTED',
           'O passageiro precisa informar o pagamento antes da confirmação do motorista');
@@ -300,7 +305,8 @@ export function openRideDirectPixLab({ mode, path = ':memory:' } = {}) {
       check(disputeReasons.has(reason), 'Motivo de contestação inválido');
       return execute(rideId, { eventId, type: 'DISPUTE', reason }, ctx, ride => {
         check(ctx.role === 'passenger' || ctx.role === 'driver', 'Somente passageiro ou motorista podem contestar');
-        check(['PIX_PRESENTED', 'PAYMENT_REPORTED', 'DRIVER_DECLARED_RECEIVED', 'REVIEW_REQUIRED'].includes(ride.paymentStatus),
+        check(['PIX_PRESENTED', 'PAYMENT_REPORTED', 'DRIVER_DECLARED_RECEIVED', 'REVIEW_REQUIRED'].includes(ride.paymentStatus) ||
+          (ride.rideStatus === 'CANCELLED' && ['REFUND_DECLARED','REFUND_ACKNOWLEDGED'].includes(ride.paymentStatus)),
           'Não existe pagamento para contestar');
         if (ride.rideStatus === 'CANCELLED') ride.paymentStatus = 'REVIEW_REQUIRED';
         else ride.paymentStatus = 'DISPUTED';
@@ -351,7 +357,8 @@ export function openRideDirectPixLab({ mode, path = ':memory:' } = {}) {
         check(ctx.role === 'driver', 'Somente o motorista pode declarar devolução');
         check(ride.rideStatus === 'CANCELLED' && ride.paymentStatus === 'REVIEW_REQUIRED' &&
           isInt(amountCents) && amountCents > 0 && amountCents <= 1000000 &&
-          ride.driverDeclaredAmountCents === amountCents && !ride.partialRefundClaim && !ride.refund,
+          ride.driverDeclaredAmountCents === amountCents && amountCents === ride.fareCents &&
+          !ride.partialRefundClaim && !ride.refund && !ride.paymentClaimLate && !ride.disputeReason,
           'Devolução declarada indisponível ou valor divergente');
         ride.refund = { amountCents, declaredAt: ctx.now, acknowledgedAt: null, bankVerified: false };
         ride.paymentStatus = 'REFUND_DECLARED';
