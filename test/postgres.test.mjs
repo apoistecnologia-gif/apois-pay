@@ -263,6 +263,13 @@ test('PG fixture binding: concurrent retry, unique order/payment, ACL and persis
   const p=fields(a);await assert.rejects(async()=>s.bindMonthlyPixFixture({...p,amountCents:5000}));await assert.rejects(s.bindMonthlyPixFixture({...p,snapshotHash:'b'.repeat(64)}),Conflict);
   const rs=await Promise.all(Array.from({length:8},()=>s.bindMonthlyPixFixture(p)));assert.equal(rs.filter(x=>!x.replayed).length,1);assert.ok(rs.every(x=>!x.orderCreated&&!x.bankAuthenticated&&!x.settled&&!x.accessGranted));
   await assert.rejects(s.bindMonthlyPixFixture({...p,orderId:'hml-mp-order-different'}),Conflict);await assert.rejects(s.bindMonthlyPixFixture(fields(b)),Conflict);
+  const next=await s.reserveMonthlyPix({...input,period:'2027-01',dueDate:'2027-01-15'});
+  assert.notEqual(next.reference,a.reference);
+  const nextFields=fields(next);
+  await assert.rejects(s.bindMonthlyPixFixture({...nextFields,paymentId:'hml-mp-payment-pgnext'}),Conflict);
+  await assert.rejects(s.bindMonthlyPixFixture({...nextFields,orderId:'hml-mp-order-pgnext'}),Conflict);
+  const distinct=await s.bindMonthlyPixFixture({...nextFields,orderId:'hml-mp-order-pgnext',paymentId:'hml-mp-payment-pgnext'});
+  assert.equal(distinct.settled,false);assert.equal(distinct.accessGranted,false);
   await s.close();s=null;s=await openPostgresStore(config);assert.equal((await s.getMonthlyPixFixtureBinding(a.reference)).paymentId,p.paymentId);
   const {Pool}=await import('pg');const pool=new Pool({host:'127.0.0.1',port:55432,database:'apois_pay_hml',user:'apois_pay_app',password:config.password});const client=await pool.connect();
   try{await client.query('SET ROLE apois_pay_runtime');for(const privilege of ['UPDATE','DELETE','TRUNCATE'])assert.equal((await client.query("SELECT has_table_privilege(current_user,'apois_pay_hml.monthly_pix_fixture_bindings',$1) AS allowed",[privilege])).rows[0].allowed,false);
