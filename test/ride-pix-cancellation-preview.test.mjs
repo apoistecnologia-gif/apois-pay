@@ -52,3 +52,26 @@ test('uncertain, disputed, partial and excess declarations do not yield retentio
  }finally{f.lab.close();}
  }
 });
+
+test('late receipt after cancellation is never proposed as an undisputed prepaid fare',()=>{
+ const f=setup({report:false});
+ try {
+  f.lab.reportPayment(f.rideId,'hml-late-claim',ctx('passenger',242000));
+  const late=f.lab.driverConfirmPayment(f.rideId,'hml-late-receipt',2500,ctx('driver',243000));
+  const p=f.lab.previewCancellation(f.rideId,{...f.input,expectedVersion:late.version},ctx('reviewer',244000));
+  assert.equal(p.status,'REVIEW_REQUIRED');
+  assert.equal(p.proposedRefundCents,null);
+  assert.equal(p.proposedCompensationCents,null);
+  assert.equal(p.mayIssueAdditionalPix,false);
+ }finally{f.lab.close();}
+});
+test('existing refund declaration invalidates the cancellation preview',()=>{
+ const f=setup();
+ try {
+  const refund=f.lab.reportRefund(f.rideId,'hml-full-refund',2500,ctx('driver',242000));
+  const p=f.lab.previewCancellation(f.rideId,{...f.input,expectedVersion:refund.version},ctx('reviewer',243000));
+  assert.equal(p.status,'REVIEW_REQUIRED');
+  assert.equal(p.proposedRefundCents,null);
+  assert.equal(p.additionalPixCents,0);
+ }finally{f.lab.close();}
+});

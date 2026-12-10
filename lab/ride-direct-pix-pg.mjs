@@ -374,7 +374,7 @@ export function openPgRideDirectPixLab({ mode, password } = {}) {
       });
     },
 
-    previewCancellation(rideId, input, ctx) {
+    async previewCancellation(rideId, input, ctx) {
       check(ctx?.mode === mode && ctx.role === 'reviewer' && ctx.actorId === 'hml-reviewer', 'Revisor HML não autorizado');
       return transaction(async client => {
         const ride = await get(client, rideId, true);

@@ -74,3 +74,7 @@ A migration 023 impede a coexistência de uma tarifa direta e uma compensação 
 
 ## Prévia de conciliação da tarifa antecipada — HML somente leitura
 `previewCancellation` nos adaptadores SQLite e PG calcula uma proposta para revisão, exclusivamente por host/revisor HML com versão atual. Reutiliza a elegibilidade de telemetria da compensação sem fingir que a tarifa foi confirmada como não paga. Recebimento integral declarado antes do cancelamento, sem disputa, pagamento tardio ou devolução anterior, permite simular devolução = valor declarado - compensação estimada. Emergência, falha do motorista/plataforma, evidência insuficiente e carência não geram compensação. Pagamento incerto, divergência ou viagem iniciada exigem revisão sem valores propostos. Nenhuma segunda cobrança, retenção autorizada, movimento, confirmação bancária ou decisão persistida. Evidência e fase são fornecidas pelo host HML confiável, não pelo aplicativo; não há telemetria autenticada real. A trava PG 023 continua intacta. Testes novos aguardam CI. A CI anterior 48614089220/48614104227 aprovou a trava e a fronteira PG.
+
+
+### Correção de contrato assíncrono PG
+Na primeira CI da prévia, a autorização de motorista foi corretamente negada antes da transação, mas a exceção síncrona escapou de assert.rejects. O método PG previewCancellation agora é explicitamente async, preservando a mesma autorização e o teste original. Acrescentados testes SQLite de recebimento tardio e devolução já declarada, ambos sem proposta de segunda devolução/cobrança. CI da correção pendente.
