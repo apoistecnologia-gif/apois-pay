@@ -125,6 +125,13 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
+      - name: HML QR image proof (offline synthetic fixture)
+        run: |
+          python3 -m venv "$RUNNER_TEMP/ride-qr-venv"
+          "$RUNNER_TEMP/ride-qr-venv/bin/python" -m pip install --disable-pip-version-check --only-binary=:all: -r lab/ride-qr/requirements.txt
+          "$RUNNER_TEMP/ride-qr-venv/bin/python" lab/ride-qr/test_ride_pix_qr.py
+          set -o pipefail
+          node scripts/ride-pix-qr-fixture.mjs | "$RUNNER_TEMP/ride-qr-venv/bin/python" lab/ride-qr/prove_fixture.py
       - run: google-chrome --version
       - run: node scripts/browser-smoke.mjs
         env:
