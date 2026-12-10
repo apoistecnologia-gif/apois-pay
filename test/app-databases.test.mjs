@@ -1,3 +1,4 @@
+import {pgTestPort} from '../lab/pg-test-port.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {once} from 'node:events';
@@ -50,4 +51,4 @@ async function exercise(s){
  }finally{if(server)await new Promise(resolve=>server.close(resolve));db.close();await s.close();}
 }
 test('E2E: dois bancos SQLite de origem independentes, PAY SQLite e API HTTP',async()=>exercise(openStore(':memory:',{requireFinancialProfile:true})));
-test('E2E: dois bancos SQLite de origem independentes, PAY PostgreSQL e API HTTP',{skip:process.env.APOIS_PAY_PG_TEST!=='1'},async()=>exercise(await openPostgresStore({password:process.env.APOIS_PAY_HML_APP_PASSWORD,requireFinancialProfile:true})));
+test('E2E: dois bancos SQLite de origem independentes, PAY PostgreSQL e API HTTP',{skip:process.env.APOIS_PAY_PG_TEST!=='1'},async()=>exercise(await openPostgresStore({port:pgTestPort(),password:process.env.APOIS_PAY_HML_APP_PASSWORD,requireFinancialProfile:true})));

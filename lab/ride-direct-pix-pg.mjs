@@ -1,3 +1,4 @@
+import {pgTestPort} from './pg-test-port.mjs';
 // PostgreSQL descartável HML do ciclo de pagamento direto da corrida.
 // Não é endpoint, não acessa bancos externos e não possui caminho de produção.
 import { Pool } from 'pg';
@@ -27,7 +28,7 @@ export function openPgRideDirectPixLab({ mode, password } = {}) {
     typeof password === 'string' && password.length > 0,
     'Somente PostgreSQL descartável HML');
   const pool = new Pool({
-    host: '127.0.0.1', port: 55432, database: 'apois_pay_hml',
+    host: '127.0.0.1', port:pgTestPort(), database: 'apois_pay_hml',
     user: 'apois_pay_app', password, max: 6
   });
   const transaction = async fn => {

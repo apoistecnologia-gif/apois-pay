@@ -43,7 +43,7 @@ jobs:
           POSTGRES_PASSWORD: ci-only-disposable-not-a-secret
           APOIS_PAY_HML_APP_PASSWORD: ci-only-app-disposable-not-a-secret
         ports:
-          - 55432:5432
+          - 5432/tcp
         options: >-
           --health-cmd "pg_isready -U apois_hml -d apois_pay_hml"
           --health-interval 5s
@@ -94,6 +94,7 @@ jobs:
       - name: PostgreSQL integration tests
         env:
           APOIS_PAY_PG_TEST: '1'
+          APOIS_PAY_PG_TEST_PORT: ${{ job.services.postgres.ports[5432] }}
           APOIS_PAY_HML_APP_PASSWORD: ci-only-app-disposable-not-a-secret
         run: |
           node --test test/postgres.test.mjs

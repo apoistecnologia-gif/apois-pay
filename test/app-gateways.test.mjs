@@ -1,3 +1,4 @@
+import {pgTestPort} from '../lab/pg-test-port.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {once} from 'node:events';
@@ -110,4 +111,4 @@ async function exercise(store){
  }finally{await Promise.all([ride?.close(),delivery?.close()]);if(server)await new Promise(resolve=>server.close(resolve));db?.close();await store.close();}
 }
 test('Três serviços HTTP isolados: JWT RSA de laboratório, PAY SQLite e conservação',async()=>exercise(openStore(':memory:',{requireFinancialProfile:true})));
-test('Três serviços HTTP isolados: JWT RSA de laboratório e PAY PostgreSQL',{skip:process.env.APOIS_PAY_PG_TEST!=='1'},async()=>exercise(await openPostgresStore({password:process.env.APOIS_PAY_HML_APP_PASSWORD,requireFinancialProfile:true})));
+test('Três serviços HTTP isolados: JWT RSA de laboratório e PAY PostgreSQL',{skip:process.env.APOIS_PAY_PG_TEST!=='1'},async()=>exercise(await openPostgresStore({port:pgTestPort(),password:process.env.APOIS_PAY_HML_APP_PASSWORD,requireFinancialProfile:true})));

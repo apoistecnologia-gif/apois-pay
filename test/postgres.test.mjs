@@ -1,3 +1,4 @@
+import {pgTestPort} from '../lab/pg-test-port.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {openPostgresStore} from '../src/postgres-store.mjs';
@@ -7,7 +8,7 @@ import {makeServer} from '../src/server.mjs';
 import {once} from 'node:events';
 const enabled=process.env.APOIS_PAY_PG_TEST==='1';
 test('PostgreSQL real: API, concorrência, idempotência, outbox e evidência', {skip:!enabled},async t=>{
-  const config={password:process.env.APOIS_PAY_HML_APP_PASSWORD};
+  const config={port:pgTestPort(),password:process.env.APOIS_PAY_HML_APP_PASSWORD};
   let s=await openPostgresStore(config);
   const input={reference:'pg-fake-ride',kind:'ride',totalCents:1500,feeCents:15,feePayerId:'pg-fake-driver',recipients:[{id:'pg-fake-driver',role:'driver',grossCents:1500}]};
   try{
@@ -39,7 +40,7 @@ test('PostgreSQL real: API, concorrência, idempotência, outbox e evidência', 
 
 test('PostgreSQL real: perfil runtime não é dono nem pode alterar auditoria', {skip:!enabled},async()=>{
   const {Pool}=await import('pg');
-  const pool=new Pool({host:'127.0.0.1',port:55432,database:'apois_pay_hml',user:'apois_pay_app',password:process.env.APOIS_PAY_HML_APP_PASSWORD});
+  const pool=new Pool({host:'127.0.0.1',port:pgTestPort(),database:'apois_pay_hml',user:'apois_pay_app',password:process.env.APOIS_PAY_HML_APP_PASSWORD});
   const c=await pool.connect();
   try{
     const info=(await c.query('SELECT rolsuper,rolcreaterole,rolcreatedb FROM pg_roles WHERE rolname=current_user')).rows[0];
@@ -52,7 +53,7 @@ test('PostgreSQL real: perfil runtime não é dono nem pode alterar auditoria', 
 });
 
 test('PostgreSQL real: recebíveis e extrato separado, divergência persistente', {skip:!enabled},async()=>{
-  const s=await openPostgresStore({password:process.env.APOIS_PAY_HML_APP_PASSWORD});
+  const s=await openPostgresStore({port:pgTestPort(),password:process.env.APOIS_PAY_HML_APP_PASSWORD});
   try{
     const op=(await s.create({reference:'pg-report-ride',kind:'ride',totalCents:2000,feeCents:20,feePayerId:'pg-fake-driver',recipients:[{id:'pg-fake-driver',role:'driver',grossCents:2000}]},'pg-report-key')).operation;
     await s.drain();
@@ -71,7 +72,7 @@ test('PostgreSQL real: recebíveis e extrato separado, divergência persistente'
 });
 
 test('PostgreSQL real: ajustes concorrentes, teto bruto, replay e trilha imutável', {skip:!enabled},async()=>{
-  const s=await openPostgresStore({password:process.env.APOIS_PAY_HML_APP_PASSWORD});
+  const s=await openPostgresStore({port:pgTestPort(),password:process.env.APOIS_PAY_HML_APP_PASSWORD});
   try{
     const op=(await s.create({reference:'pg-adjust-ride',kind:'ride',totalCents:1500,feeCents:15,feePayerId:'pg-fake-driver',recipients:[{id:'pg-fake-driver',role:'driver',grossCents:1500}]},'pg-adjust-key')).operation;
     await s.drain();
@@ -89,7 +90,7 @@ test('PostgreSQL real: ajustes concorrentes, teto bruto, replay e trilha imutáv
     assert.equal((await s.getReceivables(op.id)).reconciliation,'manual_review');
     assert.equal((await s.get(op.id)).netCents,1485);
     const {Pool}=await import('pg');
-    const pool=new Pool({host:'127.0.0.1',port:55432,database:'apois_pay_hml',user:'apois_pay_app',password:process.env.APOIS_PAY_HML_APP_PASSWORD});
+    const pool=new Pool({host:'127.0.0.1',port:pgTestPort(),database:'apois_pay_hml',user:'apois_pay_app',password:process.env.APOIS_PAY_HML_APP_PASSWORD});
     const c=await pool.connect();
     try{
       await c.query('SET ROLE apois_pay_runtime');
@@ -101,7 +102,7 @@ test('PostgreSQL real: ajustes concorrentes, teto bruto, replay e trilha imutáv
 });
 
 test('PostgreSQL real: monitoramento agregado por modalidade e fila', {skip:!enabled},async()=>{
- const s=await openPostgresStore({password:process.env.APOIS_PAY_HML_APP_PASSWORD});
+ const s=await openPostgresStore({port:pgTestPort(),password:process.env.APOIS_PAY_HML_APP_PASSWORD});
  try{
   const before=await s.monitoring();
   await s.register({id:'pg-monitor-platform',role:'platform'});
@@ -115,7 +116,7 @@ test('PostgreSQL real: monitoramento agregado por modalidade e fila', {skip:!ena
 });
 
 test('PostgreSQL real: catálogo imutável e ajustes por recebedor concorrentes', {skip:!enabled},async()=>{
- const s=await openPostgresStore({password:process.env.APOIS_PAY_HML_APP_PASSWORD});
+ const s=await openPostgresStore({port:pgTestPort(),password:process.env.APOIS_PAY_HML_APP_PASSWORD});
  try{
   const p={id:'hml-pg-profile',version:1,kind:'delivery',fixedCents:3,basisPoints:100,payerRole:'merchant'};
   const results=await Promise.all([s.registerTariff(p),s.registerTariff(p)]);assert.equal(results.filter(x=>!x.replayed).length,1);
@@ -131,7 +132,7 @@ test('PostgreSQL real: catálogo imutável e ajustes por recebedor concorrentes'
   assert.ok(outcomes.find(x=>x.status==='rejected').reason instanceof Conflict);
   const l=await s.ledger(op.id);assert.equal(l.items[1].unadjustedGrossCents,100);assert.equal(l.refundCents,200);
   const {Pool}=await import('pg');
-  const pool=new Pool({host:'127.0.0.1',port:55432,database:'apois_pay_hml',user:'apois_pay_app',password:process.env.APOIS_PAY_HML_APP_PASSWORD});
+  const pool=new Pool({host:'127.0.0.1',port:pgTestPort(),database:'apois_pay_hml',user:'apois_pay_app',password:process.env.APOIS_PAY_HML_APP_PASSWORD});
   const c=await pool.connect();
   try{
     await c.query('SET ROLE apois_pay_runtime');
@@ -143,7 +144,7 @@ test('PostgreSQL real: catálogo imutável e ajustes por recebedor concorrentes'
 });
 
 test('PostgreSQL real: habilitação estrita concorrente, revisão e consolidação', {skip:!enabled},async()=>{
- const s=await openPostgresStore({password:process.env.APOIS_PAY_HML_APP_PASSWORD,requireFinancialProfile:true});
+ const s=await openPostgresStore({port:pgTestPort(),password:process.env.APOIS_PAY_HML_APP_PASSWORD,requireFinancialProfile:true});
  try{
   const recipientId='hml-pg-fin-driver';
   await s.register({id:recipientId,role:'driver'});
@@ -167,7 +168,7 @@ test('PostgreSQL real: habilitação estrita concorrente, revisão e consolidaç
   assert.equal(item.state,'manual_review');assert.equal(item.lastReview.action,'acknowledged');
   assert.equal((await s.listReviewActions(o.id)).length,1);assert.equal((await s.getRecipientFinance(recipientId)).eligible,false);
   assert.equal(BigInt((await s.monitoring()).byKind.ride.refundCents)-BigInt(before.byKind.ride.refundCents),100n);
-  const {Pool}=await import('pg');const pool=new Pool({host:'127.0.0.1',port:55432,database:'apois_pay_hml',user:'apois_pay_app',password:process.env.APOIS_PAY_HML_APP_PASSWORD});
+  const {Pool}=await import('pg');const pool=new Pool({host:'127.0.0.1',port:pgTestPort(),database:'apois_pay_hml',user:'apois_pay_app',password:process.env.APOIS_PAY_HML_APP_PASSWORD});
   const c=await pool.connect();
   try{await c.query('SET ROLE apois_pay_runtime');
     await assert.rejects(c.query("UPDATE apois_pay_hml.recipient_finance_profiles SET status='approved'"),e=>e.code==='42501');
@@ -179,18 +180,18 @@ test('PostgreSQL real: habilitação estrita concorrente, revisão e consolidaç
 
 test('PostgreSQL real: passo TOTP persistente concorrente e ator de auditoria', {skip:!enabled},async()=>{
  const {withActor}=await import('../src/audit-context.mjs');
- const s=await openPostgresStore({password:process.env.APOIS_PAY_HML_APP_PASSWORD});const id='hml-op-pg';
+ const s=await openPostgresStore({port:pgTestPort(),password:process.env.APOIS_PAY_HML_APP_PASSWORD});const id='hml-op-pg';
  try{
   const results=await Promise.all([withActor(id,()=>s.consumeOperatorStep(id,100)),withActor(id,()=>s.consumeOperatorStep(id,100))]);assert.deepEqual(results.sort(),[false,true]);
   assert.equal(await s.consumeOperatorStep(id,99),false);
   await withActor(id,()=>s.register({id:'hml-pg-operator-driver',role:'driver'}));
   assert.equal((await s.listAudit()).find(x=>x.target==='hml-pg-operator-driver').actor,id);
  }finally{await s.close();}
- const reopened=await openPostgresStore({password:process.env.APOIS_PAY_HML_APP_PASSWORD});try{assert.equal(await reopened.consumeOperatorStep(id,100),false);}finally{await reopened.close();}
+ const reopened=await openPostgresStore({port:pgTestPort(),password:process.env.APOIS_PAY_HML_APP_PASSWORD});try{assert.equal(await reopened.consumeOperatorStep(id,100),false);}finally{await reopened.close();}
 });
 
 test('PostgreSQL real: fila e evidência sobrevivem a reabertura do pool', {skip:!enabled},async()=>{
- const options={password:process.env.APOIS_PAY_HML_APP_PASSWORD,requireFinancialProfile:true};let s=await openPostgresStore(options);
+ const options={port:pgTestPort(),password:process.env.APOIS_PAY_HML_APP_PASSWORD,requireFinancialProfile:true};let s=await openPostgresStore(options);
  const recipientId='hml-pg-rc-driver';let operation;
  try{
   await s.register({id:recipientId,role:'driver'});
@@ -209,7 +210,7 @@ test('PostgreSQL real: fila e evidência sobrevivem a reabertura do pool', {skip
 
 test('PostgreSQL real: C6 journal concurrent replay and isolated monthly ledger',{skip:!enabled},async()=>{
  const {runC6Mock}=await import('../src/c6/mock.mjs'),{withActor}=await import('../src/audit-context.mjs');
- const opts={password:process.env.APOIS_PAY_HML_APP_PASSWORD};let s=await openPostgresStore(opts);
+ const opts={port:pgTestPort(),password:process.env.APOIS_PAY_HML_APP_PASSWORD};let s=await openPostgresStore(opts);
  try{
  const a={attemptId:'hml-pg-c6-attempt',code:'AT_01'},mock=await runC6Mock(a.code);
  const attempts=await Promise.all([withActor('hml-op-pg-c6',()=>s.recordC6Attempt(a,mock)),withActor('hml-op-pg-c6',()=>s.recordC6Attempt(a,mock))]);
@@ -224,7 +225,7 @@ test('PostgreSQL real: C6 journal concurrent replay and isolated monthly ledger'
  }finally{await s.close();}
 });
 
-test('PG C6 renewal concurrency and persistence',{skip:!enabled},async()=>{const config={password:process.env.APOIS_PAY_HML_APP_PASSWORD};let s=await openPostgresStore(config);try{
+test('PG C6 renewal concurrency and persistence',{skip:!enabled},async()=>{const config={port:pgTestPort(),password:process.env.APOIS_PAY_HML_APP_PASSWORD};let s=await openPostgresStore(config);try{
  const m={reference:'hml-pg-renew-dec',partnerId:'hml-pg-renew-partner',period:'2026-12',amountCents:1000,dueDate:'2026-12-15'};
  const p={...m,previousReference:m.reference,reference:'hml-pg-renew-jan',period:'2027-01',dueDate:'2027-01-15',amountCents:1200};
  await s.registerC6Subscription(m);await s.recordC6Consent({eventId:'hml-pg-renew-grant',reference:m.reference,consent:'granted'});
@@ -236,12 +237,12 @@ test('PG C6 renewal concurrency and persistence',{skip:!enabled},async()=>{const
  const range=await s.queryC6Subscriptions({partnerId:m.partnerId,dueFrom:'2027-01-01',dueTo:'2027-01-31'},'2027-01-01');assert.equal(range.items.length,1);assert.equal(range.items[0].reference,p.reference);assert.equal(range.items[0].duePreview.asOfDate,'2027-01-01');assert.equal(range.items[0].duePreview.daysUntilDue,14);
  const page=await s.queryC6Subscriptions({partnerId:m.partnerId,limit:'1'});assert.ok(page.next);assert.equal((await s.queryC6Subscriptions({partnerId:m.partnerId,after:page.next,limit:'1'})).items.length,1);
  const history=await s.getC6SubscriptionHistory(m.reference,{limit:'1'});assert.equal(history.items[0].type,'consent');assert.equal((await s.getC6SubscriptionHistory(m.reference,{after:String(history.next)})).items.length,2);
- const {Pool}=await import('pg');const pool=new Pool({host:'127.0.0.1',port:55432,database:'apois_pay_hml',user:'apois_pay_app',password:config.password});const c=await pool.connect();try{await c.query('SET ROLE apois_pay_runtime');for(const privilege of ['UPDATE','DELETE','TRUNCATE'])assert.equal((await c.query("SELECT has_table_privilege(current_user,'apois_pay_hml.c6_subscription_renewals',$1) AS allowed",[privilege])).rows[0].allowed,false);}finally{c.release();await pool.end();}
+ const {Pool}=await import('pg');const pool=new Pool({host:'127.0.0.1',port:pgTestPort(),database:'apois_pay_hml',user:'apois_pay_app',password:config.password});const c=await pool.connect();try{await c.query('SET ROLE apois_pay_runtime');for(const privilege of ['UPDATE','DELETE','TRUNCATE'])assert.equal((await c.query("SELECT has_table_privilege(current_user,'apois_pay_hml.c6_subscription_renewals',$1) AS allowed",[privilege])).rows[0].allowed,false);}finally{c.release();await pool.end();}
 
  }finally{await s.close();}});
 
 test('PG monthly reservation: concurrent retry, provider conflict and C6 isolation',{skip:!enabled},async()=>{
- const config={password:process.env.APOIS_PAY_HML_APP_PASSWORD};let s=await openPostgresStore(config);
+ const config={port:pgTestPort(),password:process.env.APOIS_PAY_HML_APP_PASSWORD};let s=await openPostgresStore(config);
  const input={partnerId:'hml-reserve-postgres',period:'2026-12',dueDate:'2026-12-15',planId:'driver',provider:'mercadopago'};
  try{
   const rs=await Promise.all(Array.from({length:8},()=>s.reserveMonthlyPix(input)));assert.equal(rs.filter(x=>!x.replayed).length,1);const first=rs[0];assert.equal(first.amountCents,9990);assert.ok(rs.every(x=>x.reference===first.reference&&!x.accessGranted&&!x.issuanceEnabled));
@@ -250,12 +251,12 @@ test('PG monthly reservation: concurrent retry, provider conflict and C6 isolati
   await assert.rejects(s.registerC6Subscription({reference:'hml-pg-reserve-other',partnerId:input.partnerId,period:input.period,dueDate:input.dueDate,amountCents:9990}),Conflict);
   assert.equal((await s.queryC6Subscriptions({partnerId:input.partnerId})).items.length,0);
   await s.close();s=null;s=await openPostgresStore(config);assert.equal((await s.getMonthlyPixReservation(first.reference)).provider,'mercadopago');assert.equal((await s.reserveMonthlyPix(input)).replayed,true);
-  const {Pool}=await import('pg');const pool=new Pool({host:'127.0.0.1',port:55432,database:'apois_pay_hml',user:'apois_pay_app',password:config.password});const c=await pool.connect();try{await c.query('SET ROLE apois_pay_runtime');for(const privilege of ['UPDATE','DELETE','TRUNCATE'])assert.equal((await c.query("SELECT has_table_privilege(current_user,'apois_pay_hml.monthly_pix_reservations',$1) AS allowed",[privilege])).rows[0].allowed,false);}finally{c.release();await pool.end();}
+  const {Pool}=await import('pg');const pool=new Pool({host:'127.0.0.1',port:pgTestPort(),database:'apois_pay_hml',user:'apois_pay_app',password:config.password});const c=await pool.connect();try{await c.query('SET ROLE apois_pay_runtime');for(const privilege of ['UPDATE','DELETE','TRUNCATE'])assert.equal((await c.query("SELECT has_table_privilege(current_user,'apois_pay_hml.monthly_pix_reservations',$1) AS allowed",[privilege])).rows[0].allowed,false);}finally{c.release();await pool.end();}
  }finally{if(s)await s.close();}
 });
 
 test('PG fixture binding: concurrent retry, unique order/payment, ACL and persistence',{skip:!enabled},async()=>{
- const config={password:process.env.APOIS_PAY_HML_APP_PASSWORD};let s=await openPostgresStore(config);
+ const config={port:pgTestPort(),password:process.env.APOIS_PAY_HML_APP_PASSWORD};let s=await openPostgresStore(config);
  const input={partnerId:'hml-bind-pg-one',period:'2026-12',dueDate:'2026-12-15',planId:'driver',provider:'mercadopago'};
  try{
   const a=await s.reserveMonthlyPix(input),b=await s.reserveMonthlyPix({...input,partnerId:'hml-bind-pg-two'});
@@ -271,7 +272,7 @@ test('PG fixture binding: concurrent retry, unique order/payment, ACL and persis
   const distinct=await s.bindMonthlyPixFixture({...nextFields,orderId:'hml-mp-order-pgnext',paymentId:'hml-mp-payment-pgnext'});
   assert.equal(distinct.settled,false);assert.equal(distinct.accessGranted,false);
   await s.close();s=null;s=await openPostgresStore(config);assert.equal((await s.getMonthlyPixFixtureBinding(a.reference)).paymentId,p.paymentId);
-  const {Pool}=await import('pg');const pool=new Pool({host:'127.0.0.1',port:55432,database:'apois_pay_hml',user:'apois_pay_app',password:config.password});const client=await pool.connect();
+  const {Pool}=await import('pg');const pool=new Pool({host:'127.0.0.1',port:pgTestPort(),database:'apois_pay_hml',user:'apois_pay_app',password:config.password});const client=await pool.connect();
   try{await client.query('SET ROLE apois_pay_runtime');for(const privilege of ['UPDATE','DELETE','TRUNCATE'])assert.equal((await client.query("SELECT has_table_privilege(current_user,'apois_pay_hml.monthly_pix_fixture_bindings',$1) AS allowed",[privilege])).rows[0].allowed,false);
   await assert.rejects(client.query("INSERT INTO apois_pay_hml.monthly_pix_fixture_bindings VALUES($1,$2,$3,$4,$5,$6)",[b.reference,'a'.repeat(64),b.externalReference,9990,'hml-mp-order-invalid','hml-mp-payment-invalid']));
   }finally{client.release();await pool.end();}
@@ -280,7 +281,7 @@ test('PG fixture binding: concurrent retry, unique order/payment, ACL and persis
 
 test('PG webhook quarantine: concurrent deliveries, coalescing, reopen and append-only ACL',{skip:!enabled},async()=>{
  const {createHmac}=await import('node:crypto');const {Pool}=await import('pg');
- const config={password:process.env.APOIS_PAY_HML_APP_PASSWORD};let s=await openPostgresStore(config);
+ const config={port:pgTestPort(),password:process.env.APOIS_PAY_HML_APP_PASSWORD};let s=await openPostgresStore(config);
  const scope={environment:'hml',confirmTestWebhook:true,secret:'fixture-pg-inbox-secret-not-real',applicationId:'20001',sellerId:'20002'};
  const orderId='ORDPGINBOXTEST1';
  function event(rid){const ts=String(Date.now()),sig=createHmac('sha256',scope.secret).update('id:'+orderId+';request-id:'+rid+';ts:'+ts+';').digest('hex');return {method:'POST',url:'/webhooks/mercadopago/orders/test?data.id='+orderId+'&type=order',rawHeaders:['x-signature','ts='+ts+',v1='+sig,'x-request-id',rid],body:JSON.stringify({type:'order',api_version:'v1',action:'order.processed',live_mode:false,application_id:scope.applicationId,user_id:scope.sellerId,data:{id:orderId}})};}
@@ -289,7 +290,7 @@ test('PG webhook quarantine: concurrent deliveries, coalescing, reopen and appen
   assert.equal(rs.filter(r=>r.replayed===false).length,1);assert.ok(rs.every(r=>r.notificationStored&&!r.settled&&!r.accessGranted&&!r.workerEnabled));
   const cs=await Promise.all([s.quarantineMercadoPagoWebhook(scope,b),s.quarantineMercadoPagoWebhook(scope,event('pg-inbox-three'))]);assert.ok(cs.every(r=>r.coalesced));
   await s.close();s=null;s=await openPostgresStore(config);assert.equal((await s.quarantineMercadoPagoWebhook(scope,a)).replayed,true);
-  const pool=new Pool({host:'127.0.0.1',port:55432,database:'apois_pay_hml',user:'apois_pay_app',password:config.password});const client=await pool.connect();
+  const pool=new Pool({host:'127.0.0.1',port:pgTestPort(),database:'apois_pay_hml',user:'apois_pay_app',password:config.password});const client=await pool.connect();
   try{await client.query('SET ROLE apois_pay_runtime');
    const counts=await client.query('SELECT count(DISTINCT r.resource_key)::int AS resources,count(d.delivery_key)::int AS deliveries FROM apois_pay_hml.mp_hml_webhook_resources r JOIN apois_pay_hml.mp_hml_webhook_deliveries d USING(resource_key) WHERE r.order_id=$1',[orderId]);assert.deepEqual(counts.rows[0],{resources:1,deliveries:3});
    for(const table of ['mp_hml_webhook_resources','mp_hml_webhook_deliveries'])for(const privilege of ['UPDATE','DELETE','TRUNCATE'])assert.equal((await client.query('SELECT has_table_privilege(current_user,$1,$2) AS allowed',['apois_pay_hml.'+table,privilege])).rows[0].allowed,false);
@@ -299,7 +300,7 @@ test('PG webhook quarantine: concurrent deliveries, coalescing, reopen and appen
 
 test('PG lookup journal: exclusive concurrent claim, newer delivery and persistent result',{skip:!enabled},async()=>{
  const {createHmac}=await import('node:crypto');const {mpLookupResourceKey}=await import('../src/mercadopago-webhook-inbox.mjs');
- const config={password:process.env.APOIS_PAY_HML_APP_PASSWORD};let s=await openPostgresStore(config);
+ const config={port:pgTestPort(),password:process.env.APOIS_PAY_HML_APP_PASSWORD};let s=await openPostgresStore(config);
  const scope={environment:'hml',confirmTestWebhook:true,secret:'fixture-pg-journal-secret-not-real',applicationId:'30001',sellerId:'30002'},orderId='ORDPGJOURNALTEST1',resourceKey=mpLookupResourceKey({...scope,orderId});
  function event(rid){const ts=String(Date.now()),sig=createHmac('sha256',scope.secret).update('id:'+orderId+';request-id:'+rid+';ts:'+ts+';').digest('hex');return {method:'POST',url:'/webhooks/mercadopago/orders/test?data.id='+orderId+'&type=order',rawHeaders:['x-signature','ts='+ts+',v1='+sig,'x-request-id',rid],body:JSON.stringify({type:'order',api_version:'v1',action:'order.processed',live_mode:false,application_id:scope.applicationId,user_id:scope.sellerId,data:{id:orderId}})};}
  try{
@@ -315,7 +316,7 @@ test('PG lookup journal: exclusive concurrent claim, newer delivery and persiste
 
 test('PG existing fixture executor: verified delivery, one GET and persistent completion without settlement',{skip:!enabled},async()=>{
  const {createHmac}=await import('node:crypto');const {executeExistingTestOrderLookupOnce}=await import('../src/mercadopago-lookup-executor.mjs');
- const pgConfig={password:process.env.APOIS_PAY_HML_APP_PASSWORD};let s=await openPostgresStore(pgConfig);
+ const pgConfig={port:pgTestPort(),password:process.env.APOIS_PAY_HML_APP_PASSWORD};let s=await openPostgresStore(pgConfig);
  const expected={reference:'hml-mp-pix-20261209-01',applicationId:'50001',sellerId:'50002',orderId:'ORDPGEXECUTORFIXTURE1',paymentId:'PAYPGEXECUTORFIXTURE1'};
  const scope={environment:'hml',confirmTestWebhook:true,secret:'pg-executor-fixture-webhook-secret',applicationId:expected.applicationId,sellerId:expected.sellerId},config={confirmExistingFixtureLookup:true,credentialOrigin:'test_panel_confirmed',confirmReadOnly:true,token:'pg-executor-fixture-token',expected};
  const ts=String(Date.now()),rid='pg-executor-delivery-one',signature=createHmac('sha256',scope.secret).update('id:'+expected.orderId+';request-id:'+rid+';ts:'+ts+';').digest('hex');

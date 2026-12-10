@@ -1,3 +1,4 @@
+import {pgTestPort} from '../lab/pg-test-port.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { openPgRideDirectPixLab } from '../lab/ride-direct-pix-pg.mjs';
@@ -76,7 +77,7 @@ test('PostgreSQL HML: direct SQL cannot rewrite fare, recipient, BR Code or appe
   await lab.close();
   const { Pool } = await import('pg');
   const pool = new Pool({
-    host: '127.0.0.1', port: 55432, database: 'apois_pay_hml',
+    host: '127.0.0.1', port:pgTestPort(), database: 'apois_pay_hml',
     user: 'apois_pay_app', password: process.env.APOIS_PAY_HML_APP_PASSWORD
   });
   const client = await pool.connect();
@@ -222,7 +223,7 @@ test('PG proposal SQL guard refuses forged financial update even with an appende
  evidence:{evidenceId:'hml-pg-sql-proposal-evidence',rideId,driverId:actors.driver,verified:true,routeConsistent:true,noDriverFault:true,distanceM:2400,travelMs:240000,observedAt:241000}};
  const recorded=await lab.recordCancellationProposal(rideId,'hml-pg-sql-proposal',input,ctx('reviewer',242000));
  const {Pool}=await import('pg');
- const pool=new Pool({host:'127.0.0.1',port:55432,database:'apois_pay_hml',user:'apois_pay_app',password:config().password});
+ const pool=new Pool({host:'127.0.0.1',port:pgTestPort(),database:'apois_pay_hml',user:'apois_pay_app',password:config().password});
  const c=await pool.connect();
  try{
  for(const [index,mutate,message] of [
@@ -317,7 +318,7 @@ test('PG SQL guard preserves first receipt, late flag and historical refund even
  await lab.acknowledgeRefund(rideId,'hml-pg-exception-guard-ack',3775,ctx('passenger',243000));
  const snapshot=await lab.reportPayment(rideId,'hml-pg-exception-guard-late',ctx('passenger',244000));
  const {Pool}=await import('pg');
- const pool=new Pool({host:'127.0.0.1',port:55432,database:'apois_pay_hml',user:'apois_pay_app',password:config().password});
+ const pool=new Pool({host:'127.0.0.1',port:pgTestPort(),database:'apois_pay_hml',user:'apois_pay_app',password:config().password});
  const c=await pool.connect();
  try{
  for(const [i,mutate,message] of [

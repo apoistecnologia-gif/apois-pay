@@ -1,3 +1,4 @@
+import {pgTestPort} from '../lab/pg-test-port.mjs';
 import test from 'node:test';import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {mkdtempSync,rmSync} from 'node:fs';import {tmpdir} from 'node:os';import {join} from 'node:path';
@@ -45,7 +46,7 @@ test('SQLite journal survives restart; final-write failure rolls back status, ev
 });
 test('PG journal survives restart; final-write failure rolls back status, event and consumption; runtime ACL',{skip:process.env.APOIS_PAY_PG_TEST!=='1'},async()=>{
  const password=process.env.APOIS_PAY_HML_APP_PASSWORD,open=()=>openPgCompensationLab({mode:'simulation_only',password});
- const {Pool}=await import('pg');const pool=new Pool({host:'127.0.0.1',port:55432,database:'apois_pay_hml',user:'apois_pay_app',password});
+ const {Pool}=await import('pg');const pool=new Pool({host:'127.0.0.1',port:pgTestPort(),database:'apois_pay_hml',user:'apois_pay_app',password});
  try{await scenario(open,async(d,e)=>{
   const c=await pool.connect();try{
    await c.query('SET ROLE apois_pay_runtime');

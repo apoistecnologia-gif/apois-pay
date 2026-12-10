@@ -1,3 +1,4 @@
+import {pgTestPort} from '../lab/pg-test-port.mjs';
 import test from 'node:test';import assert from 'node:assert/strict';
 import {openPgCompensationLab} from '../lab/direct-pix-compensation-pg.mjs';
 const enabled=process.env.APOIS_PAY_PG_TEST==='1';
@@ -17,7 +18,7 @@ test('PG compensation concurrent issue, replay, payment dispute, immutable benef
  await assert.rejects(a.payment(snap.rideId,ctx('passenger')));
  await assert.rejects(a.event(snap.rideId,{eventId:'hml-pg-ack',type:'ACK_PAYMENT',amountCents:320},ctx('driver',240002,{actorId:'hml-other'})));
  const ack=await a.event(snap.rideId,{eventId:'hml-pg-ack',type:'ACK_PAYMENT',amountCents:320},ctx('driver',240002));assert.equal(ack.status,'DRIVER_DECLARED_RECEIVED');assert.equal(ack.bankVerified,false);
- const {Pool}=await import('pg');const pool=new Pool({host:'127.0.0.1',port:55432,database:'apois_pay_hml',user:'apois_pay_app',password:config.password});const c=await pool.connect();try{
+ const {Pool}=await import('pg');const pool=new Pool({host:'127.0.0.1',port:pgTestPort(),database:'apois_pay_hml',user:'apois_pay_app',password:config.password});const c=await pool.connect();try{
  await c.query('SET ROLE apois_pay_runtime');
  await assert.rejects(c.query("UPDATE apois_pay_hml.direct_compensations SET data=jsonb_set(data,'{key}',to_jsonb('other@example.invalid'::text))"),e=>e.code==='P0001');
  await assert.rejects(c.query('DELETE FROM apois_pay_hml.direct_compensation_events'),e=>e.code==='42501');

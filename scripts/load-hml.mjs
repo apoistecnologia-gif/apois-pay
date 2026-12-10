@@ -1,3 +1,4 @@
+import {pgTestPort} from '../lab/pg-test-port.mjs';
 // Bounded synthetic workload, never accepts a remote URL or real credentials.
 import assert from 'node:assert/strict';
 import {once} from 'node:events';
@@ -7,7 +8,7 @@ import {openStore} from '../src/store.mjs';
 import {openPostgresStore} from '../src/postgres-store.mjs';
 import {makeServer} from '../src/server.mjs';
 const pg=process.env.APOIS_PAY_PG_TEST==='1';
-const store=pg?await openPostgresStore({password:process.env.APOIS_PAY_HML_APP_PASSWORD,requireFinancialProfile:true}):openStore(':memory:',{requireFinancialProfile:true});
+const store=pg?await openPostgresStore({port:pgTestPort(),password:process.env.APOIS_PAY_HML_APP_PASSWORD,requireFinancialProfile:true}):openStore(':memory:',{requireFinancialProfile:true});
 const tag='hml-load-'+randomUUID(),recipientId=tag+'-driver';
 const token=randomBytes(32).toString('hex');
 const admin={id:'hml-op-load',role:'admin',token:randomBytes(32).toString('hex'),totpHex:randomBytes(20).toString('hex')};

@@ -1,3 +1,4 @@
+import {pgTestPort} from './pg-test-port.mjs';
 // Isolated disposable PG laboratory only; not an HTTP route.
 import {Pool} from 'pg';
 import {createHash} from 'node:crypto';
@@ -14,7 +15,7 @@ const safe=o=>{const {key,...rest}=o;return rest;};
 const table='apois_pay_hml.direct_compensations',events='apois_pay_hml.direct_compensation_events',decisions='apois_pay_hml.direct_compensation_decisions',consumptions='apois_pay_hml.direct_compensation_consumptions',audit='apois_pay_hml.direct_compensation_event_audit',receipts='apois_pay_hml.direct_compensation_notification_receipts',refundReviews='apois_pay_hml.direct_compensation_refund_reviews';
 export function openPgCompensationLab({mode,password,policy=defaultPolicy}={}){
  check(mode==='simulation_only'&&process.env.APOIS_PAY_PG_TEST==='1'&&typeof password==='string'&&password.length>0,'Somente PostgreSQL descartável HML');
- const p=validatedPolicy(policy),pool=new Pool({host:'127.0.0.1',port:55432,database:'apois_pay_hml',user:'apois_pay_app',password,max:4});
+ const p=validatedPolicy(policy),pool=new Pool({host:'127.0.0.1',port:pgTestPort(),database:'apois_pay_hml',user:'apois_pay_app',password,max:4});
  const authorize=(o,c)=>{check(c?.mode===mode&&Number.isSafeInteger(c.now)&&c.now>=0,'Contexto inválido');check(c.role==='passenger'?c.actorId===o.passengerId:c.role==='driver'?c.actorId===o.driverId:c.role==='system'?c.actorId==='hml-system':c.role==='reviewer'&&c.actorId==='hml-reviewer','Ator não autorizado');};
  async function tx(fn){const c=await pool.connect();try{await c.query('BEGIN');await c.query('SET LOCAL ROLE apois_pay_runtime');const v=await fn(c);await c.query('COMMIT');return v;}catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}}
  async function get(c,ride,lock=false){const o=(await c.query('SELECT data FROM '+table+' WHERE ride_id=$1'+(lock?' FOR UPDATE':''),[ride])).rows[0]?.data;check(o,'Não encontrado');return o;}
