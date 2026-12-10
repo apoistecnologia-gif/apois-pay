@@ -1,5 +1,5 @@
 import test from 'node:test';import assert from 'node:assert/strict';
-import {monthlyPlanCatalog,previewMonthlyDue,monthlyNoticeWindow,monthlyNoticeItem,monthlyNoticeCursor,readMonthlyNoticeCursor,previewDriverValidity,previewIndividualDriverRenewal} from '../src/monthly-plan-catalog.mjs';
+import {monthlyPlanCatalog,previewMonthlyDue,monthlyNoticeWindow,monthlyNoticeItem,monthlyNoticeCursor,readMonthlyNoticeCursor,previewDriverValidity,previewIndividualDriverRenewal,previewAnchoredDriverRenewal} from '../src/monthly-plan-catalog.mjs';
 import {subscriptionView} from '../src/c6/journal.mjs';
 test('historical plan reference preserves prices and leaves policy controls disabled',()=>{const c=monthlyPlanCatalog();assert.deepEqual(c.plans.map(p=>p.monthlyCents),[9990,6990,4990]);assert.deepEqual(c.plans[0].legacyCents,[4990,5990]);assert.equal(c.commissionBasisPoints,0);assert.ok(Object.values(c.parameters).every(x=>x===null));assert.ok(Object.values(c.controls).every(x=>x===false));assert.throws(()=>{c.plans[0].monthlyCents=1;});});
 test('due preview uses calendar days across month/year/leap dates without enforcing access',()=>{const check=(today,dueDate,reconciliation='no_receipt')=>previewMonthlyDue({today,dueDate,reconciliation});assert.equal(check('2026-12-31','2027-01-01').daysUntilDue,1);assert.equal(check('2028-02-28','2028-03-01').daysUntilDue,2);assert.equal(check('2026-12-15','2026-12-15').calendarStatus,'due_today');const late=check('2027-01-01','2026-12-31');assert.equal(late.assessment,'past_due_unverified');assert.equal(late.enforcementEnabled,false);assert.equal(late.noticeScheduled,false);assert.equal(check('2027-01-01','2026-12-31','review_required').assessment,'manual_review');assert.equal(check('2027-01-01','2026-12-31','matched_simulated').assessment,'receipt_observed_simulated');assert.throws(()=>check('2026-02-30','2026-03-01'));});
@@ -33,4 +33,37 @@ test('individual monthly renewal preview clamps calendar boundaries in UTC and r
  for(const invalid of ['2027-02-30T00:00:00.000Z','2027-01-01','2027-01-01T00:00:00.000-03:00','2099-12-31T00:00:00.000Z',null])assert.throws(()=>preview(invalid));
  assert.throws(()=>preview('2027-01-01T00:00:00.000Z',''));
  assert.throws(()=>previewIndividualDriverRenewal({hypotheticalConfirmedAt:'2027-01-01T00:00:00.000Z',previousPaidThrough:null,accessGranted:true}));
+});
+
+test('approved anchored renewal restores day 31 after short months without losing prepaid time',()=>{
+ const p=(confirmed,previous=null,anchor=null)=>previewAnchoredDriverRenewal({hypotheticalConfirmedAt:confirmed,previousPaidThrough:previous,previousAnchorDay:anchor});
+ const first=p('2027-01-31T15:00:00.000Z');
+ assert.equal(first.proposedAnchorDay,31);assert.equal(first.proposedLocalDueDate,'2027-02-28');
+ const feb=p('2027-02-10T15:00:00.000Z',first.proposedPaidThrough,first.proposedAnchorDay);
+ assert.equal(feb.proposedLocalDueDate,'2027-03-31');assert.equal(feb.proposedPeriodStart,first.proposedPaidThrough);assert.equal(feb.preservesRemainingTime,true);
+ const march=p(feb.proposedPaidThrough,feb.proposedPaidThrough,feb.proposedAnchorDay);
+ assert.equal(march.proposedLocalDueDate,'2027-04-30');assert.equal(march.preservesAnniversary,true);
+ const april=p(march.proposedPaidThrough,march.proposedPaidThrough,march.proposedAnchorDay);
+ assert.equal(april.proposedLocalDueDate,'2027-05-31');assert.equal(april.proposedAnchorDay,31);
+ for(const v of [first,feb,march,april])for(const k of ['bankAuthenticated','settled','accessGranted','enforcementEnabled','renewalApplied','networkAllowed'])assert.equal(v[k],false);
+});
+test('anchored renewal respects Brasilia calendar midnight, leap year, late reset and exact instant',()=>{
+ const p=(confirmed,previous=null,anchor=null)=>previewAnchoredDriverRenewal({hypotheticalConfirmedAt:confirmed,previousPaidThrough:previous,previousAnchorDay:anchor});
+ const a=p('2028-02-01T02:30:00.000Z'); // Jan 31, 23:30 local
+ assert.equal(a.proposedAnchorDay,31);assert.equal(a.proposedLocalDueDate,'2028-02-29');assert.equal(a.proposedPaidThrough,'2028-03-01T02:30:00.000Z');
+ const onDate=p('2028-03-01T02:45:00.000Z',a.proposedPaidThrough,31);
+ assert.equal(onDate.proposedLocalDueDate,'2028-03-31');assert.equal(onDate.proposedPeriodStart,'2028-03-01T02:45:00.000Z');assert.equal(onDate.preservesRemainingTime,false);
+ const late=p('2028-03-01T03:00:00.000Z',a.proposedPaidThrough,31);
+ assert.equal(late.proposedAnchorDay,1);assert.equal(late.proposedLocalDueDate,'2028-04-01');assert.equal(late.preservesAnniversary,false);
+ assert.equal(p('2027-12-31T23:00:00.000Z').proposedLocalDueDate,'2028-01-31');
+ for(const day of [29,30,31]){
+  const first=p('2027-01-'+day+'T15:00:00.000Z');
+  assert.equal(first.proposedLocalDueDate,'2027-02-28');
+  assert.equal(p(first.proposedPaidThrough,first.proposedPaidThrough,day).proposedLocalDueDate,'2027-03-'+day);
+ }
+ for(const anchor of [null,0,32,'31',27])assert.throws(()=>p(a.proposedPaidThrough,a.proposedPaidThrough,anchor));
+ assert.throws(()=>p('2028-01-01T00:00:00.000Z',null,31));
+ assert.throws(()=>p('2027-02-30T00:00:00.000Z'));
+ assert.throws(()=>p('2099-12-31T23:00:00.000Z'));
+ assert.throws(()=>previewAnchoredDriverRenewal({hypotheticalConfirmedAt:'2028-01-01T03:00:00.000Z',previousPaidThrough:null,previousAnchorDay:null,settled:true}));
 });

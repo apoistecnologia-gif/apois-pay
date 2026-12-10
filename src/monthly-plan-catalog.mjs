@@ -42,7 +42,7 @@ export function previewDriverValidity(q){
  return {mode:'simulation_only',asOf,paidThrough:paidThrough||null,stage,reasons,hypotheticalEligible,hypotheticalNewOffers:hypotheticalEligible,hypotheticalNewAcceptance:hypotheticalEligible,continueExistingRide:stage==='active_ride',supportAvailable:true,historyAvailable:true,renewalAvailable:true,graceDays:null,policyApproved:false,enforcementEnabled:false,accessGranted:false,blockNewWork:false,interruptActiveWork:false,bankAuthenticated:false};
 }
 
-// Pure HML date arithmetic for the approved individual monthly term.
+// Historical PAY109 preview (superseded for new contracts by the PAY121 anchored preview).
 // This preview takes hypothetical instants, not payment proof. No persistence,
 // entitlement, operational policy, or deduplication is performed here.
 export function previewIndividualDriverRenewal(input){
@@ -66,4 +66,40 @@ export function previewIndividualDriverRenewal(input){
  end.setUTCDate(Math.min(day,last.getUTCDate()));
  if(end.getUTCFullYear()>2099)throw Error('Fim de vigência fora do horizonte HML');
  return Object.freeze({mode:'simulation_only',term:'individual_calendar_month',basis:preserveRemaining?'previous_paid_through':'hypothetical_confirmation',previousPaidThrough:input.previousPaidThrough,hypotheticalConfirmedAt:input.hypotheticalConfirmedAt,proposedPeriodStart:start.toISOString(),proposedPaidThrough:end.toISOString(),preservesRemainingTime:preserveRemaining,calendarBasis:'utc_clamp_preview',bankAuthenticated:false,settled:false,accessGranted:false,enforcementEnabled:false,renewalApplied:false,networkAllowed:false});
+}
+
+// PAY121: approved anniversary rule for new driver contracts. Pure preview only.
+// Previous anchor must come from the trusted hypothetical contract; never infer
+// it from a shortened February/April date or from the payment competence.
+const renewalCalendarZone='America/Fortaleza';
+const renewalFormatter=new Intl.DateTimeFormat('en-GB',{timeZone:renewalCalendarZone,year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',fractionalSecondDigits:3,hourCycle:'h23'});
+function renewalLocal(t){
+ const p=Object.fromEntries(renewalFormatter.formatToParts(t).filter(x=>x.type!=='literal').map(x=>[x.type,Number(x.value)]));
+ // Current Brazilian commercial UTC-03 calendar; fail closed if zone rules change.
+ const wall=Date.UTC(p.year,p.month-1,p.day,p.hour,p.minute,p.second,p.fractionalSecond);
+ if(wall!==t-10800000||p.year<2026||p.year>2099)throw Error('Calendário HML fora do horizonte ou fuso esperado');
+ return {year:p.year,month:p.month,day:p.day,hour:p.hour,minute:p.minute,second:p.second,ms:p.fractionalSecond,wall,date:new Date(wall).toISOString().slice(0,10)};
+}
+function renewalInstant(s){
+ if(typeof s!=='string'||!/^20[0-9]{2}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(s)||!Number.isFinite(Date.parse(s))||new Date(s).toISOString()!==s)throw Error('Instante HML inválido');
+ return Date.parse(s);
+}
+function renewalMonthDays(year,month){return new Date(Date.UTC(year,month,0)).getUTCDate();}
+export function previewAnchoredDriverRenewal(input){
+ if(!input||typeof input!=='object'||Array.isArray(input)||Object.getPrototypeOf(input)!==Object.prototype||Object.keys(input).sort().join(',')!=='hypotheticalConfirmedAt,previousAnchorDay,previousPaidThrough')throw Error('Cenário de renovação inválido');
+ const confirmed=renewalInstant(input.hypotheticalConfirmedAt),current=renewalLocal(confirmed);
+ const previous=input.previousPaidThrough===null?null:renewalInstant(input.previousPaidThrough);
+ const prior=previous===null?null:renewalLocal(previous),anchor=input.previousAnchorDay;
+ if(prior===null?anchor!==null:(!Number.isInteger(anchor)||anchor<1||anchor>31||prior.day!==Math.min(anchor,renewalMonthDays(prior.year,prior.month))))throw Error('Âncora de vigência incompatível');
+ // On the commercial due date preserve the anniversary even if the exact
+ // prior instant already passed. Never backdate the start or grant grace.
+ const keepAnchor=prior!==null&&current.date<=prior.date;
+ const start=previous!==null&&previous>confirmed?previous:confirmed;
+ const base=renewalLocal(start),nextAnchor=keepAnchor?anchor:current.day;
+ const first=new Date(Date.UTC(base.year,base.month,1));
+ const y=first.getUTCFullYear(),m=first.getUTCMonth()+1,d=Math.min(nextAnchor,renewalMonthDays(y,m));
+ const end=Date.UTC(y,m-1,d,base.hour,base.minute,base.second,base.ms)+10800000;
+ const localEnd=renewalLocal(end);
+ if(localEnd.year!==y||localEnd.month!==m||localEnd.day!==d||end<=start)throw Error('Fim de vigência inválido');
+ return Object.freeze({mode:'simulation_only',term:'individual_calendar_month_anchored',calendarBasis:renewalCalendarZone,previousPaidThrough:input.previousPaidThrough,previousAnchorDay:anchor,hypotheticalConfirmedAt:input.hypotheticalConfirmedAt,proposedPeriodStart:new Date(start).toISOString(),proposedPaidThrough:new Date(end).toISOString(),proposedLocalDueDate:localEnd.date,proposedAnchorDay:nextAnchor,preservesAnniversary:keepAnchor,preservesRemainingTime:previous!==null&&previous>confirmed,bankAuthenticated:false,settled:false,accessGranted:false,enforcementEnabled:false,renewalApplied:false,networkAllowed:false});
 }
