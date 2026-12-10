@@ -27,6 +27,8 @@ jobs:
       - run: npm test
       - name: C6 DOCX result locator unit tests
         run: python3 scripts/test-c6-docx.py
+      - name: Monthly TEST inspection persistence (offline self-test only)
+        run: python3 scripts/record-monthly-test-inspection-once.py --self-test
       - name: C6 local mock report (never external)
         run: npm run c6:mock
       - name: Bounded SQLite load
