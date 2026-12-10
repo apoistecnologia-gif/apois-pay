@@ -90,3 +90,78 @@ test('PostgreSQL HML: direct SQL cannot rewrite fare, recipient, BR Code or appe
     await client.query('ROLLBACK');
   } finally { client.release(); await pool.end(); }
 });
+
+
+test('PG authenticated actor boundary: concurrent replay, wrong actors, cancellation, revocation', {skip: !enabled}, async () => {
+  const lab=openPgRideDirectPixLab(config());
+  const {createRidePixActorBoundary}=await import('../lab/ride-direct-pix-actor.mjs');
+  const rideId='hml-pg-actor-ride';
+  let now=1000;
+  const actor=(role)=>ctx(role,now);
+  try {
+    await lab.createRide(ride(rideId,'hml-pg-actor-request'),actor('system'));
+    now++;
+    await lab.acceptDriver(rideId,'hml-pg-actor-accept',key(),actor('driver'));
+    const host=createRidePixActorBoundary({lab,environment:'simulation_only',clock:()=>now,ttlMs:100});
+    const p=host.issueSession({role:'passenger',actorId:actors.passenger});
+    const d=host.issueSession({role:'driver',actorId:actors.driver});
+    const other=host.issueSession({role:'passenger',actorId:'hml-pg-other-passenger'});
+    const otherD=host.issueSession({role:'driver',actorId:'hml-pg-other-driver'});
+    const input={rideId};
+    await assert.rejects(host.client.presentation(p,input));
+    now++;
+    await lab.passengerReady(rideId,'hml-pg-actor-ready',actor('passenger'));
+    const pix=await host.client.presentation(p,input);
+    assert.equal(pix.brCode,pix.pixCopyPaste);
+    assert.equal(pix.amountCents,3775);
+    assert.equal(pix.bankVerified,false);
+    await assert.rejects(host.client.presentation(other,input));
+    await assert.rejects(host.client.presentation(d,input));
+    await assert.rejects(host.client.presentation(p,{...input,actorId:actors.passenger}));
+    now++;
+    const reports=await Promise.all(Array.from({length:5},()=>host.client.reportPayment(p,{...input,eventId:'hml-pg-actor-report'})));
+    assert.ok(reports.every(x=>x.version===reports[0].version));
+    await assert.rejects(host.client.declareReceipt(otherD,{...input,eventId:'hml-pg-actor-wrong',amountCents:3775}));
+    now++;
+    const receipts=await Promise.all(Array.from({length:5},()=>host.client.declareReceipt(d,{...input,eventId:'hml-pg-actor-receipt',amountCents:3775})));
+    assert.ok(receipts.every(x=>x.version===receipts[0].version&&x.bankVerified===false));
+    now++;
+    await lab.cancel(rideId,'hml-pg-actor-cancel','SAFETY',actor('passenger'));
+    await assert.rejects(host.client.presentation(p,input));
+    host.revokeSession(d);
+    await assert.rejects(host.client.declareReceipt(d,{...input,eventId:'hml-pg-actor-receipt',amountCents:3775}));
+    now+=100;
+    await assert.rejects(host.client.reportPayment(p,{...input,eventId:'hml-pg-actor-report'}));
+    const history=await lab.history(rideId,actor('passenger'));
+    assert.equal(history.length,5);
+  } finally { await lab.close(); }
+});
+
+test('PG cross-ledger exclusion: positive compensation cannot coexist with a direct fare', {skip: !enabled},async()=>{
+  const lab=openPgRideDirectPixLab(config());
+  const {openPgCompensationLab}=await import('../lab/direct-pix-compensation-pg.mjs');
+  const comp=openPgCompensationLab(config());
+  const snapshot=id=>({rideId:id,passengerId:actors.passenger,driverId:actors.driver,
+    fareCents:3775,reason:'PASSENGER_CANCEL',phase:'APPROACHING',paymentStatus:'UNPAID_CONFIRMED',
+    acceptedAt:0,cancelledAt:240000,policyVersion:'hml-v1',policyDisclosed:true,key:key().key,
+    keyVersion:key().version,keyOwnerId:actors.driver,keyVerified:true,
+    evidence:{evidenceId:'hml-pg-cross-evidence',rideId:id,driverId:actors.driver,verified:true,
+      routeConsistent:true,noDriverFault:true,distanceM:2400,travelMs:240000,observedAt:240000}});
+  try{
+    const a='hml-pg-cross-fare-first';
+    await lab.createRide(ride(a,'hml-pg-cross-request-a'),ctx('system'));
+    await assert.rejects(comp.issue(snapshot(a),ctx('system',240000)),/positive compensation requires joint review/);
+    const b='hml-pg-cross-comp-first';
+    assert.equal((await comp.issue(snapshot(b),ctx('system',240000))).amountCents,320);
+    await assert.rejects(lab.createRide(ride(b,'hml-pg-cross-request-b'),ctx('system')),/positive compensation exists/);
+    for(let i=0;i<4;i++){
+      const id='hml-pg-cross-race-'+i;
+      const results=await Promise.allSettled([
+        lab.createRide(ride(id,'hml-pg-cross-request-'+i),ctx('system')),
+        comp.issue(snapshot(id),ctx('system',240000))
+      ]);
+      assert.equal(results.filter(x=>x.status==='fulfilled').length,1);
+      assert.match(results.find(x=>x.status==='rejected').reason.message,/positive compensation/);
+    }
+  }finally{await Promise.all([lab.close(),comp.close()]);}
+});
