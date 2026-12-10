@@ -303,3 +303,41 @@ test('PG late claim after acknowledged full refund preserves first amounts and r
  await assert.rejects(lab.exceptionReview(rideId,late.version,ctx('passenger',246000)));
  }finally{await lab.close();}
 });
+
+test('PG SQL guard preserves first receipt, late flag and historical refund even with forged event',{skip:!enabled},async()=>{
+ const lab=openPgRideDirectPixLab(config()),rideId='hml-pg-exception-guard';
+ try{
+ await lab.createRide(ride(rideId,'hml-pg-exception-guard-request'),ctx('system',0));
+ await lab.acceptDriver(rideId,'hml-pg-exception-guard-accept',key(),ctx('driver',1000));
+ await lab.passengerReady(rideId,'hml-pg-exception-guard-ready',ctx('passenger',2000));
+ await lab.reportPayment(rideId,'hml-pg-exception-guard-report',ctx('passenger',3000));
+ await lab.driverConfirmPayment(rideId,'hml-pg-exception-guard-receipt',3775,ctx('driver',4000));
+ await lab.cancel(rideId,'hml-pg-exception-guard-cancel','USER_CANCEL',ctx('passenger',241000));
+ await lab.reportRefund(rideId,'hml-pg-exception-guard-full',3775,ctx('driver',242000));
+ await lab.acknowledgeRefund(rideId,'hml-pg-exception-guard-ack',3775,ctx('passenger',243000));
+ const snapshot=await lab.reportPayment(rideId,'hml-pg-exception-guard-late',ctx('passenger',244000));
+ const {Pool}=await import('pg');
+ const pool=new Pool({host:'127.0.0.1',port:55432,database:'apois_pay_hml',user:'apois_pay_app',password:config().password});
+ const c=await pool.connect();
+ try{
+ for(const [i,mutate,message] of [
+ [0,x=>({...x,driverDeclaredAmountCents:1000}),/HML first declaration history immutable/],
+ [1,x=>({...x,paymentReportedAt:245000}),/HML first declaration history immutable/],
+ [2,x=>({...x,paymentClaimLate:false}),/HML first declaration history immutable/],
+ [3,x=>({...x,refund:null}),/HML full refund cannot be removed/],
+ [4,x=>({...x,refund:{...x.refund,acknowledgedAt:245000}}),/HML full refund acknowledgment invariant/]
+ ]){
+ await c.query('BEGIN');await c.query('SET LOCAL ROLE apois_pay_runtime');
+ const row=(await c.query('SELECT data FROM apois_pay_hml.ride_direct_pix WHERE ride_id=$1',[rideId])).rows[0].data;
+ const eventId='hml-pg-exception-forged-'+i;
+ const next={...mutate(row),version:row.version+1,updatedAt:245000,lastEventId:eventId};
+ const ev={eventId,rideId,type:'REFUND_ACKNOWLEDGED',actorRole:'passenger',actorId:actors.passenger,at:245000,version:next.version,
+ rideStatus:next.rideStatus,paymentStatus:next.paymentStatus,details:{bankVerified:false,transferExecuted:false},result:{version:next.version,refund:next.refund}};
+ await c.query('INSERT INTO apois_pay_hml.ride_direct_pix_events(event_id,ride_id,fingerprint,data,created_at) VALUES($1,$2,$3,$4::jsonb,$5)',[eventId,rideId,'a'.repeat(64),JSON.stringify(ev),245000]);
+ await assert.rejects(c.query('UPDATE apois_pay_hml.ride_direct_pix SET data=$2::jsonb,version=$3,updated_at=$4 WHERE ride_id=$1',[rideId,JSON.stringify(next),next.version,245000]),message);
+ await c.query('ROLLBACK');
+ }
+ }finally{await c.query('ROLLBACK');c.release();await pool.end();}
+ assert.deepEqual(await lab.read(rideId,ctx('reviewer',246000)),snapshot);
+ }finally{await lab.close();}
+});

@@ -98,3 +98,7 @@ Pagamento tardio ou contestação após devolução integral declarada/reconheci
 
 ## Dossiê administrativo de exceções — HML somente leitura
 `exceptionReview` em SQLite/PG monta dossiê versionado da corrida em revisão, com classificação de exceções, declarações originais, devolução histórica e referências de eventos. Alegações tardias e adicionais aparecem separadamente; nunca somadas como saldo, pois podem descrever a mesma transferência. Revisor HML exclusivo; histórico lido sob transação, sequência validada e versão desatualizada recusada. Não há fechamento financeiro, autorização, segunda cobrança ou verificação bancária. Testes candidatos aguardam CI; revisão humana real e identidade/telemetria continuam pendentes.
+
+
+## Guardas SQL de exceções e devolução integral — candidata HML
+Migration 026 preserva primeira declaração de pagamento/recebimento, sinalização de pagamento tardio e devolução integral; vincula mutações aos eventos e atores esperados. Recusa reescrita mesmo com evento forjado nos testes candidatos, preserva o estado de revisão para exceções canceladas e exige histórico vazio para instalação descartável. Não prova autenticação real, não impede administrador privilegiado, não resolve disputas nem realiza restituição. CI pendente.
