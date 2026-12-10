@@ -3,6 +3,9 @@
 // The API remains loopback-only; public delivery requires a separately reviewed HTTPS reverse proxy.
 const path='/webhooks/mercadopago/orders/test';
 const defaultMaxBody=65536;
+const authenticationRejections=new Set(['signature_invalid','signature_headers_invalid','timestamp_outside_window']);
+// Fixed reason codes only. Never expose request identifiers, signatures, headers, body, secret or URLs.
+const defaultDiagnostic=reason=>console.warn('PAY_MP_TEST_WEBHOOK_AUTH_REJECT '+reason);
 const headerValues=(raw,name)=>{
  if(!Array.isArray(raw)||raw.length>128||raw.length%2!==0)return null;
  const out=[];
@@ -40,9 +43,9 @@ function limiter({clock,limit,windowMs}){
  };
 }
 export function createMercadoPagoOrdersTestIngress({
- store,config,clock=Date.now,maxBodyBytes=defaultMaxBody,rateLimit=60,windowMs=60000
+ store,config,clock=Date.now,maxBodyBytes=defaultMaxBody,rateLimit=60,windowMs=60000,onAuthReject=defaultDiagnostic
 }={}){
- if(typeof clock!=='function'||!Number.isSafeInteger(maxBodyBytes)||maxBodyBytes<1024||maxBodyBytes>1048576||!Number.isSafeInteger(rateLimit)||rateLimit<1||rateLimit>1000||!Number.isSafeInteger(windowMs)||windowMs<1000||windowMs>3600000)throw new Error('Parâmetros do ingresso inválidos');
+ if(typeof onAuthReject!=='function'||typeof clock!=='function'||!Number.isSafeInteger(maxBodyBytes)||maxBodyBytes<1024||maxBodyBytes>1048576||!Number.isSafeInteger(rateLimit)||rateLimit<1||rateLimit>1000||!Number.isSafeInteger(windowMs)||windowMs<1000||windowMs>3600000)throw new Error('Parâmetros do ingresso inválidos');
  const take=limiter({clock,limit:rateLimit,windowMs});
  const enabled=config?.enabled===true&&config?.environment==='hml'&&config?.confirmTestWebhook===true;
  return async function handleMercadoPagoOrdersTest(req,res){
@@ -84,7 +87,10 @@ export function createMercadoPagoOrdersTestIngress({
   }catch{return respond(res,503,{error:'Temporarily unavailable'},security);}
   if(result?.notificationStored===true)return respond(res,200,{received:true},security);
   if(result?.assessment==='configuration_blocked')return respond(res,503,{error:'Temporarily unavailable'},security);
-  if(['signature_invalid','signature_headers_invalid','timestamp_outside_window'].includes(result?.assessment))return respond(res,401,{error:'Unauthorized'},security);
+  if(authenticationRejections.has(result?.assessment)){
+   try{onAuthReject(result.assessment);}catch{/* Diagnostics cannot change the rejection. */}
+   return respond(res,401,{error:'Unauthorized'},security);
+  }
   return respond(res,400,{error:'Invalid notification'},security);
  };
 }

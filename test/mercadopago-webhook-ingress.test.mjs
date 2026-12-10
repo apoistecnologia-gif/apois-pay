@@ -77,3 +77,26 @@ test('ingress rejects invalid JSON after valid HMAC and returns generic 400',asy
   assert.equal((await send(h,malformed)).status,400);
  }finally{store.close();}
 });
+
+
+test('authentication rejection reports only fixed private reason codes, preserves generic 401 and allows valid delivery',async()=>{
+ const store=openStore(':memory:');try{
+  const reasons=[], h=createMercadoPagoOrdersTestIngress({store,config,onAuthReject:reason=>reasons.push(reason)});
+  const wrong=event({rid:'private-marker-001',key:'wrong-synthetic-key'});
+  const missing=event({rid:'private-marker-002'});
+  const stale=event({rid:'private-marker-003',ts:String(Date.now()-600000)});
+  for(const res of [await send(h,wrong),await send(h,missing,{rawHeaders:missing.rawHeaders.slice(0,6)}),await send(h,stale)]){
+   assert.equal(res.status,401);assert.deepEqual(JSON.parse(res.body),{error:'Unauthorized'});
+  }
+  assert.deepEqual(reasons,['signature_invalid','signature_headers_invalid','timestamp_outside_window']);
+  assert.equal((await send(h,event({rid:'private-marker-004'}))).status,200);
+  assert.equal(reasons.length,3);
+  const broken=createMercadoPagoOrdersTestIngress({store,config,onAuthReject:()=>{throw Error('diagnostic failed');}});
+  assert.equal((await send(broken,wrong)).status,401);
+ }finally{store.close();}
+});
+test('non-authentication rejection and unknown assessments never enter private diagnostic',async()=>{
+ const reasons=[], h=createMercadoPagoOrdersTestIngress({config,store:{quarantineMercadoPagoWebhook:async()=>({assessment:'untrusted-content'})},onAuthReject:x=>reasons.push(x)});
+ assert.equal((await send(h,event())).status,400);
+ assert.deepEqual(reasons,[]);
+});
