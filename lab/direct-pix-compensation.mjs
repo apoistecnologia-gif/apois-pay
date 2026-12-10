@@ -20,11 +20,18 @@ export function validatedPolicy(p){
  return Object.freeze(policySnapshot(p));
 }
 export function quoteCompensation(s,p=defaultPolicy){
+ return quoteCancellationEvidence(s,p,'UNPAID_CONFIRMED');
+}
+// Read-only HML estimate, never used to create a compensation obligation.
+export function quotePaidCancellationEvidence(s,p=defaultPolicy){
+ return quoteCancellationEvidence(s,p,'DRIVER_DECLARED_RECEIVED');
+}
+function quoteCancellationEvidence(s,p,requiredPaymentStatus){
  p=validatedPolicy(p);
  check(s&&[s.rideId,s.passengerId,s.driverId].every(id)&&s.passengerId!==s.driverId&&int(s.fareCents,1000000)&&s.fareCents>0&&reasons.has(s.reason)&&int(s.acceptedAt)&&int(s.cancelledAt)&&s.cancelledAt>=s.acceptedAt,'Snapshot HML inválido');
  const zero=reason=>({amountCents:0,reason});
  if(exemptions.has(s.reason))return zero(s.reason);
- if(s.paymentStatus!=='UNPAID_CONFIRMED')return zero('PAYMENT_REVIEW');
+ if(s.paymentStatus!==requiredPaymentStatus)return zero('PAYMENT_REVIEW');
  if(s.policyVersion!==p.version||s.policyDisclosed!==true)return zero('POLICY_NOT_DISCLOSED');
  if(!['APPROACHING','AT_PICKUP'].includes(s.phase))return zero('PHASE_INELIGIBLE');
  if(s.cancelledAt-s.acceptedAt<=p.graceMs)return zero('GRACE');

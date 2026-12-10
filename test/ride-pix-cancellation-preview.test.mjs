@@ -1,0 +1,54 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {openRideDirectPixLab} from '../lab/ride-direct-pix.mjs';
+
+const ctx=(role,now)=>({mode:'simulation_only',role,actorId:'hml-'+role,now});
+function setup({reason='USER_CANCEL',received=2500,report=true,dispute=false}={}){
+ const lab=openRideDirectPixLab({mode:'simulation_only'}),rideId='hml-preview-ride';
+ lab.createRide({rideId,requestId:'hml-preview-request',passengerId:'hml-passenger',fareCents:2500,fareVersion:'hml-tariff'},ctx('system',0));
+ lab.acceptDriver(rideId,'hml-accept',{key:'driver@example.invalid',version:'hml-key',ownerId:'hml-driver',verified:true,holderName:'MOTORISTA HML',city:'BRASILIA'},ctx('driver',1000));
+ lab.passengerReady(rideId,'hml-ready',ctx('passenger',2000));
+ if(report){lab.reportPayment(rideId,'hml-report',ctx('passenger',3000));lab.driverConfirmPayment(rideId,'hml-receive',received,ctx('driver',4000));}
+ if(dispute)lab.dispute(rideId,'hml-dispute','DUPLICATE',ctx('passenger',5000));
+ const state=lab.cancel(rideId,'hml-cancel',reason,ctx('passenger',241000));
+ const input={expectedVersion:state.version,policyDisclosed:true,phase:'APPROACHING',evidence:{evidenceId:'hml-evidence',rideId,driverId:'hml-driver',verified:true,routeConsistent:true,noDriverFault:true,distanceM:2400,travelMs:240000,observedAt:241000}};
+ return {lab,rideId,state,input};
+}
+test('HML paid cancellation proposal balances declared fare, no new Pix and no mutation',()=>{
+ const f=setup();
+ try{
+ const before=f.lab.history(f.rideId,ctx('reviewer',242000));
+ const p=f.lab.previewCancellation(f.rideId,f.input,ctx('reviewer',242000));
+ assert.equal(p.proposedCompensationCents,320);assert.equal(p.proposedRefundCents,2180);
+ assert.equal(p.proposedRefundCents+p.proposedCompensationCents,2500);
+ assert.equal(p.additionalPixCents,0);assert.equal(p.authorization,false);assert.equal(p.bankVerified,false);
+ assert.deepEqual(f.lab.history(f.rideId,ctx('reviewer',242000)),before);
+ assert.deepEqual(f.lab.read(f.rideId,ctx('reviewer',242000)),f.state);
+ assert.throws(()=>f.lab.previewCancellation(f.rideId,f.input,ctx('driver',242000)));
+ assert.throws(()=>f.lab.previewCancellation(f.rideId,{...f.input,expectedVersion:0},ctx('reviewer',242000)));
+ assert.throws(()=>f.lab.previewCancellation(f.rideId,{...f.input,amountCents:1},ctx('reviewer',242000)));
+ }finally{f.lab.close();}
+});
+test('exemption, missing evidence, cap and lack of policy disclosure',()=>{
+ for(const reason of ['SAFETY','DRIVER_CANCEL','PLATFORM_FAULT','USER_CANCEL']){
+ const f=setup({reason});try{
+ const review=ctx('reviewer',242000);
+ if(reason!=='USER_CANCEL'){
+ const p=f.lab.previewCancellation(f.rideId,f.input,review);assert.equal(p.proposedCompensationCents,0);assert.equal(p.proposedRefundCents,2500);
+ }else{
+ for(const input of [{...f.input,evidence:null},{...f.input,policyDisclosed:false},{...f.input,evidence:{...f.input.evidence,driverId:'hml-other'}}]){
+ const p=f.lab.previewCancellation(f.rideId,input,review);assert.equal(p.proposedCompensationCents,0);assert.equal(p.proposedRefundCents,2500);}
+ const capped=f.lab.previewCancellation(f.rideId,{...f.input,evidence:{...f.input.evidence,distanceM:9000}},review);
+ assert.equal(capped.proposedCompensationCents,500);assert.equal(capped.proposedRefundCents,2000);
+ }
+ }finally{f.lab.close();}
+ }
+});
+test('uncertain, disputed, partial and excess declarations do not yield retention or refund amounts',()=>{
+ for(const options of [{report:false},{received:2400},{received:2600},{dispute:true}]){
+ const f=setup(options);try{
+ const p=f.lab.previewCancellation(f.rideId,f.input,ctx('reviewer',242000));
+ assert.equal(p.status,'REVIEW_REQUIRED');assert.equal(p.proposedCompensationCents,null);assert.equal(p.proposedRefundCents,null);assert.equal(p.additionalPixCents,0);
+ }finally{f.lab.close();}
+ }
+});

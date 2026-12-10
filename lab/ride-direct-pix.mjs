@@ -5,6 +5,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import { createHash } from 'node:crypto';
 import { assertSyntheticRidePixSnapshot } from './ride-direct-pix-validation.mjs';
+import { previewRideCancellationSettlement } from './ride-pix-cancellation-preview.mjs';
 
 const check = (value, message) => { if (!value) throw new Error(message); };
 const isId = value => typeof value === 'string' && /^hml-[A-Za-z0-9_-]{1,80}$/.test(value);
@@ -404,6 +405,15 @@ export function openRideDirectPixLab({ mode, path = ':memory:' } = {}) {
       authorize(ctx, ride);
       return db.prepare('SELECT data FROM ride_direct_pix_events WHERE ride_id=? ORDER BY rowid')
         .all(rideId).map(row => JSON.parse(row.data));
+    },
+
+    previewCancellation(rideId, input, ctx) {
+      check(ctx?.mode === mode && ctx.role === 'reviewer' && ctx.actorId === 'hml-reviewer', 'Revisor HML não autorizado');
+      return transaction(() => {
+        const ride = get(rideId);
+        check(ride, 'Corrida não encontrada');
+        return previewRideCancellationSettlement(ride, input, ctx);
+      });
     },
 
     reviewQueue(ctx) {

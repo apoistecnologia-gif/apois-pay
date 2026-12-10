@@ -165,3 +165,24 @@ test('PG cross-ledger exclusion: positive compensation cannot coexist with a dir
     }
   }finally{await Promise.all([lab.close(),comp.close()]);}
 });
+
+test('PG paid cancellation preview is balanced, reviewer-only, version-bound and read-only',{skip:!enabled},async()=>{
+ const lab=openPgRideDirectPixLab(config());
+ const rideId='hml-pg-preview-ride';
+ try{
+ await lab.createRide(ride(rideId,'hml-pg-preview-request'),ctx('system',0));
+ await lab.acceptDriver(rideId,'hml-pg-preview-accept',key(),ctx('driver',1000));
+ await lab.passengerReady(rideId,'hml-pg-preview-ready',ctx('passenger',2000));
+ await lab.reportPayment(rideId,'hml-pg-preview-report',ctx('passenger',3000));
+ await lab.driverConfirmPayment(rideId,'hml-pg-preview-receipt',3775,ctx('driver',4000));
+ const cancelled=await lab.cancel(rideId,'hml-pg-preview-cancel','USER_CANCEL',ctx('passenger',241000));
+ const input={expectedVersion:cancelled.version,policyDisclosed:true,phase:'APPROACHING',
+ evidence:{evidenceId:'hml-pg-preview-evidence',rideId,driverId:actors.driver,verified:true,routeConsistent:true,noDriverFault:true,distanceM:2400,travelMs:240000,observedAt:241000}};
+ const before=await lab.history(rideId,ctx('reviewer',242000));
+ const results=await Promise.all(Array.from({length:3},()=>lab.previewCancellation(rideId,input,ctx('reviewer',242000))));
+ assert.ok(results.every(x=>x.proposedCompensationCents===320&&x.proposedRefundCents===3455&&x.authorization===false&&x.additionalPixCents===0));
+ assert.deepEqual(await lab.history(rideId,ctx('reviewer',242000)),before);
+ await assert.rejects(lab.previewCancellation(rideId,{...input,expectedVersion:0},ctx('reviewer',242000)));
+ await assert.rejects(lab.previewCancellation(rideId,input,ctx('driver',242000)));
+ }finally{await lab.close();}
+});
