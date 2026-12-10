@@ -208,3 +208,39 @@ test('PG persisted proposal: concurrent replay and bilateral acknowledgment neve
  await assert.rejects(lab.reportRefund(rideId,'hml-pg-proposal-partial',3455,ctx('driver',245000)));
  }finally{await lab.close();}
 });
+
+test('PG proposal SQL guard refuses forged financial update even with an appended event',{skip:!enabled},async()=>{
+ const lab=openPgRideDirectPixLab(config()),rideId='hml-pg-sql-proposal-ride';
+ try{
+ await lab.createRide(ride(rideId,'hml-pg-sql-proposal-request'),ctx('system',0));
+ await lab.acceptDriver(rideId,'hml-pg-sql-proposal-accept',key(),ctx('driver',1000));
+ await lab.passengerReady(rideId,'hml-pg-sql-proposal-ready',ctx('passenger',2000));
+ await lab.reportPayment(rideId,'hml-pg-sql-proposal-report',ctx('passenger',3000));
+ await lab.driverConfirmPayment(rideId,'hml-pg-sql-proposal-receipt',3775,ctx('driver',4000));
+ const cancelled=await lab.cancel(rideId,'hml-pg-sql-proposal-cancel','USER_CANCEL',ctx('passenger',241000));
+ const input={expectedVersion:cancelled.version,policyDisclosed:true,phase:'APPROACHING',
+ evidence:{evidenceId:'hml-pg-sql-proposal-evidence',rideId,driverId:actors.driver,verified:true,routeConsistent:true,noDriverFault:true,distanceM:2400,travelMs:240000,observedAt:241000}};
+ const recorded=await lab.recordCancellationProposal(rideId,'hml-pg-sql-proposal',input,ctx('reviewer',242000));
+ const {Pool}=await import('pg');
+ const pool=new Pool({host:'127.0.0.1',port:55432,database:'apois_pay_hml',user:'apois_pay_app',password:config().password});
+ const c=await pool.connect();
+ try{
+ for(const [index,mutate,message] of [
+ [0,p=>({...p,authorization:true}),/HML proposal financial invariant/],
+ [1,p=>({...p,proposedCompensationCents:321,proposedRefundCents:3454}),/HML proposal immutable/],
+ [2,p=>({...p,driverAcceptedAt:243000,passengerAcceptedAt:243000}),/HML proposal acknowledgment invariant/]
+ ]){
+ await c.query('BEGIN');await c.query('SET LOCAL ROLE apois_pay_runtime');
+ const row=(await c.query('SELECT data FROM apois_pay_hml.ride_direct_pix WHERE ride_id=$1',[rideId])).rows[0].data;
+ const p=mutate(row.cancellationProposal),eventId='hml-pg-sql-forged-'+index;
+ const next={...row,version:row.version+1,updatedAt:243000,lastEventId:eventId,cancellationProposal:p};
+ const ev={eventId,rideId,type:'CANCELLATION_PROPOSAL_ACKNOWLEDGED',actorRole:'driver',actorId:actors.driver,at:243000,version:next.version,
+ rideStatus:row.rideStatus,paymentStatus:row.paymentStatus,details:{proposalId:p.proposalId,authorization:false},result:{version:next.version,cancellationProposal:p}};
+ await c.query('INSERT INTO apois_pay_hml.ride_direct_pix_events(event_id,ride_id,fingerprint,data,created_at) VALUES($1,$2,$3,$4::jsonb,$5)',[eventId,rideId,'a'.repeat(64),JSON.stringify(ev),243000]);
+ await assert.rejects(c.query('UPDATE apois_pay_hml.ride_direct_pix SET data=$2::jsonb,version=$3,updated_at=$4 WHERE ride_id=$1',[rideId,JSON.stringify(next),next.version,243000]),message);
+ await c.query('ROLLBACK');
+ }
+ }finally{await c.query('ROLLBACK');c.release();await pool.end();}
+ assert.deepEqual(await lab.read(rideId,ctx('reviewer',244000)),recorded);
+ }finally{await lab.close();}
+});
