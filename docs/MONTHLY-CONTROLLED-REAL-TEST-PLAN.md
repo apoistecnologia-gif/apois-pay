@@ -76,3 +76,7 @@ PAY188 CI integral aprovada (10/10), 261 pass/34 skips/0 fail no Node24; quarent
 
 ## PAY194 — prova isolada de IPC concluída
 Titular retornou seis marcadores PAY192 OK; prova transitória de socket, usuário www-data, namespace, replay e limpeza, sem comunicação bancária. Não é prova de pagamento, ambiente real ou HTTPS público. Preparado estágio inerte do receptor definitivo, sem registro de unit, listener, configuração, segredo ou banco; CI e autorização específica para criação persistente pendentes. B ainda parcial por identidade da aplicação e modalidade real; C/D bloqueadas. Não repetir PAY126, não emitir ordem, nem salvar URL Mercado Pago.
+
+
+## PAY196 — infraestrutura inerte instalada
+Titular confirmou PAY194_DORMANT_STAGE_OK e demais cinco marcadores de êxito. Estrutura independente criada, código pinado, config/state vazios, units não registradas e serviços atuais preservados. Ainda não existe receptor ativo, URL HTTPS de produção ou credencial configurada. B permanece incompleta: verificar identidade de aplicação e conta e API Orders no painel em leitura; tarifa 0,99%/na hora já conferida, existência de credenciais relatada. Não repetir instalação ou PAY126. C/D continuam bloqueadas; sem autorização de emissão ou GET real.

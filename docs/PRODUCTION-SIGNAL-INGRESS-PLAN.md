@@ -57,3 +57,7 @@ Os seis marcadores PAY192 foram recebidos e registram permissão www-data, rejei
 
 ## PAY195 — autorização de estágio inerte
 Titular autorizou criação persistente da estrutura isolada na VPS, mantendo serviço inativo, sem alterações em Nginx, DNS, serviços existentes ou Mercado Pago, sem credenciais reais ou cobranças. CI integral push48844125926/PR48844139060 concluída success. Node24 315 testes, 281 pass, 34 skips, zero fail; teste estático do wrapper aprovado, não prova execução na VPS. Script pinado no commit 1d90d5319cf35a389e3da0a84ea6361f34c0b345, blob dd9fb4bb428ded4b3d520bf9f0f736bc98947b55. Execução única pelo titular após CI integral, retornar marcadores; nenhuma ativação ou publicação autorizada. Falha exige revisão, não repetir.
+
+
+## PAY196 — estágio inerte concluído
+Titular retornou seis marcadores PAY194 de sucesso. Conta e diretórios próprios, código pinado, config/state vazios, nenhuma unit registrada/listener, PIDs principais preservados. Evidência do terminal do titular; não acesso SSH independente. Não repetir instalação nem prova PAY192. Manter receptor inativo. Próximo: etapa B de identificação aplicação/seller/API Orders em modo somente leitura, divergência histórica não resolvida; aba aberta ainda é Webhooks Produção. Solicitar abrir Dados da aplicação/Configurações sem salvar, não mostrar tokens. Não publicar DNS/TLS/Nginx nem cadastrar URL ou ativar unidade sem autorização específica e desenho de vínculo. Nenhuma alteração realizada nesta rodada.
