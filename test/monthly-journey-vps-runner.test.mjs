@@ -11,3 +11,14 @@ test('PAY175 runner syntax and fixed sandbox configuration, no VPS execution',()
  }
  for(const x of ['PrivateNetwork=yes','IPAddressDeny=any','RestrictAddressFamilies=AF_UNIX','ProtectSystem=strict','ReadWritePaths=$dir','/var/lib/apois-pay-pilot/pilot.sqlite','run_phase initialize','run_phase verify'])assert.ok(s.includes(x));
 });
+
+test('PAY176 loopback check uses procfs without requiring netlink sockets',async()=>{
+ const {assertLoopbackOnly}=await import('../lab/monthly-journey-network-check.mjs');
+ const header='Inter-|   Receive                                                |  Transmit\n face |bytes packets errs drop fifo frame compressed multicast|bytes packets errs drop fifo colls carrier compressed\n';
+ const row='    lo: '+Array(16).fill('0').join(' ')+'\n';
+ assert.doesNotThrow(()=>assertLoopbackOnly(header+row));
+ for(const invalid of ['',header,header+row+row,header+row+row.replace('lo:','eth0:'),header+row.replace('lo:','eth0:'),header+' lo: 0\n'])assert.throws(()=>assertLoopbackOnly(invalid));
+ const runner=readFileSync(new URL('../scripts/monthly-journey-vps-example.mjs',import.meta.url),'utf8');
+ assert.ok(runner.includes("readFileSync('/proc/self/net/dev','utf8')"));
+ assert.ok(!runner.includes('networkInterfaces'));
+});

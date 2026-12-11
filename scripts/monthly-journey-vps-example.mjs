@@ -1,6 +1,7 @@
 // Fixed fictional scenarios, two independently started processes; no HTTP or bank transport.
 import assert from 'node:assert/strict';
-import {networkInterfaces} from 'node:os';
+import {readFileSync} from 'node:fs';
+import {assertLoopbackOnly} from '../lab/monthly-journey-network-check.mjs';
 import {openPilotMonthlyJourney} from '../lab/monthly-journey-journal.mjs';
 const partnerId='hml-pay173-vps-driver';
 const scenario={partnerId,period:'2027-01',dueDate:'2027-01-31',hypotheticalConfirmationAt:'2027-01-31T15:00:00.000Z',hypotheticalCreditAt:null,providerClockState:'unavailable_hypothetical'};
@@ -10,7 +11,8 @@ const phase=process.argv[2];
 assert.equal(process.argv.length,3);
 assert.ok(['initialize','verify'].includes(phase));
 assert.ok(process.getuid()>0);
-assert.ok(Object.keys(networkInterfaces()).every(k=>k==='lo'));
+// Read namespace-local procfs without opening AF_NETLINK or IP sockets.
+assertLoopbackOnly(readFileSync('/proc/self/net/dev','utf8'));
 const j=openPilotMonthlyJourney({initialize:phase==='initialize'});
 try{
  if(phase==='initialize'){
