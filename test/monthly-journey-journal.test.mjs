@@ -35,3 +35,14 @@ test('PAY173 fictional renewal plus inbox example survives reopen, rejects repla
   console.log('PAY173_FICTIONAL_JOURNEY_REOPEN_AND_DEDUP_OK');
  }finally{j.close();}
 });
+
+test('PAY174 pilot entrypoint refuses arbitrary initialization values and has no caller-selectable path',async()=>{
+ const {openPilotMonthlyJourney}=await import('../lab/monthly-journey-journal.mjs');
+ assert.throws(()=>openPilotMonthlyJourney({initialize:'true'}));
+ // On CI this fixed pilot directory is absent; never create it for a test.
+ if(process.getuid()===0)assert.throws(()=>openPilotMonthlyJourney());
+ else {
+  const {existsSync}=await import('node:fs');
+  if(!existsSync('/var/lib/apois-pay-pilot'))assert.throws(()=>openPilotMonthlyJourney());
+ }
+});
