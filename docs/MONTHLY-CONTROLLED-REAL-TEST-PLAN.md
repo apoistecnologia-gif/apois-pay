@@ -1,0 +1,41 @@
+# PAY180 — Plano candidato de primeira validação financeira controlada
+
+**Estado: proposta, não autorização de cobrança, consulta privada, implantação ou alteração de credenciais.** O proprietário autorizou homologação segregada sem pagamentos reais, novas contratações ou APK. Não ampliar essa autorização implicitamente. Não executar este plano com uma resposta "." como autorização financeira específica.
+
+## Evidências já encerradas
+
+| Fronteira | Evidência | Limite |
+|---|---|---|
+| Orders Pix TEST | PAY126, PAY172 | Consulta única HTTP200 e painel TEST, não dinheiro real. |
+| Validação de forma do GET | PAY171 | Identidade ORD/PAY/conta/aplicação/referência, valores, moeda explícita, Pix e estados; não autoridade de baixa. |
+| Infraestrutura segregada | PAY160, PAY165, PAY177–178 | API privada sem rede externa, MFA, journal de exemplos independente; não conectar provedor real nesse namespace. |
+| Vigência, idempotência e avisos | PAY121, PAY129/131, PAY137/143/148, PAY173–178 | Aritmética e persistência de hipóteses, não renovação real. |
+| Identidade de leitura | PAY179–180 | Auth/PostgREST descartável; não integração do app instalado. |
+
+Não repetir emissão TEST, GET PAY126, inicialização do journal ou prova de identidade já concluída para tentar suprir a ausência de confirmação real.
+
+## Pendências que antecedem qualquer valor real
+
+1. **Escopo comercial:** somente mensalidade própria Motorista, Pix convencional Mercado Pago; novos contratos R$99,90, legados preservados. Nenhum pagamento passageiro→motorista, repasse, split, débito automático ou Entregas nesta prova.
+2. **Escopo financeiro:** proprietário define expressamente valor máximo, eventual tarifa, conta/aplicação, um único pagamento e destino. Uma prova técnica de outro valor, se aprovada, é cobrança técnica separada, não mensalidade nem mudança do preço. Não pressupor reembolso nem saldo recuperável.
+3. **Escopo de provedor:** verificar em canal autorizado a conta recebedora, aplicação e origem das credenciais específicas de produção; não reutilizar credencial TEST, não registrar segredo no GitHub/chat e não inferir ambiente de prefixo do token. Confirmar modalidade habilitada e tarifa efetiva pelo painel antes de emitir. O texto técnico apresentado pelo proprietário é orientação documental, não atestado de escopo da conta.
+4. **Infraestrutura:** plano separado, não abrir rede do piloto sem rede, não tocar serviços existentes. Definir origem autenticada de consulta independente e armazenamento separado, auditável, limitado à obrigação e sem vínculo com motorista real. Sem executar antes de revisão e autorização específica.
+5. **Controle transacional:** especificar/implementar candidato de evidência independente persistente, vinculação de obrigação a identificadores imutáveis e aplicação idempotente futura, com ausência de autoridade mantendo efeito zero. Até existir prova de autoridade, nenhuma escrita de vigência real.
+6. **Interrupção segura:** estado divergente/inconclusivo, timeout, valor não explícito, moeda/identidade incerta, conflito ou contestação interrompe a prova sem emitir outra cobrança, repetir automaticamente, refund, transferência ou liberar serviço. Exceções da seção23 permanecem pendentes; não criar executor de devolução.
+
+## Sequência proposta de autorização e aceitação (não executada)
+
+- A: aprovar preparação do desenho e do mecanismo de verificação isolado, sem rede financeira. Revisar limites e armazenamento, sem mudar o preço.
+- B: autorização separada para conferência privada de conta/aplicação e tarifa, somente leitura, sem credenciais no chat. Esta conferência não constitui crédito.
+- C: após revisão das evidências A/B, autorização expressa para uma emissão real única, valor máximo e eventual tarifa explícitos, sem liberar motorista. Guardar identidade da obrigação e vínculo retornado no canal privado. Caso a emissão fique incerta, não emitir novamente.
+- D: proprietário, se desejar, realiza pagamento voluntário do único Pix autorizado. Receber webhook como sinal, validar assinatura e escopo, consultar independentemente a mesma order pelo backend autorizado (limite de consultas aprovado separadamente). Não promover evento isolado. Exigir correspondência completa de ORD/PAY, conta/aplicação, referência, valores devidos e pagos, BRL por fonte confiável, Pix, processed/accredited na order e no pagamento, ausência de conflito. Não inferir ambiente exclusivamente do GET. Registrar proveniência e instante da confirmação segura, conforme PAY148.
+- E: conciliar resultado com painel/relatório autorizado quando aplicável; distinguir aprovação de disponibilidade para saque. Não solicitar relatório extra sem autorização. Manter renovação real e acesso desativados nesta primeira prova.
+- F: somente depois de evidência independente comprovada, revisar aplicação transacional de vigência, replay/concorrência, escopo de identidade, notificação e autorização de integração real. Não usar o resultado de C–E automaticamente para acesso.
+
+## Critério de saída
+
+Distinguir claramente: recebimento comprovado de valor real de uma operação específica; renovação operacional ainda não habilitada; nenhuma ação financeira adicional. Se qualquer evidência faltar, registrar inconclusivo e preservar obrigação/histórico. Não interpretar testes anteriores como aprovação para este plano.
+
+## Responsabilidades pendentes
+
+O proprietário decide autorização financeira, limites e eventual pagamento; o agente prepara/verifica código e evidências com ferramentas disponíveis, sem acesso SSH direto. Tarifa efetiva, credencial/conta de produção verificada, caminho autorizado de consulta independente, infraestrutura da prova com rede controlada e políticas de eventual reversão ainda não comprovados. Nenhum valor real é necessário para a preparação documental atual.
