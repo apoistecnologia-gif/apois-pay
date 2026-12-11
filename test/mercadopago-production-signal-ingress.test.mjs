@@ -5,7 +5,7 @@ import {createHmac} from 'node:crypto';
 import {createProductionSignalIngress} from '../src/mercadopago-production-signal-ingress.mjs';
 import {productionOrdersWebhookPath as path} from '../src/mercadopago-production-signal-verifier.mjs';
 const now=1797000000000,secret='synthetic-pay190-production-webhook-secret-123',id='ORDFIXTUREPAY190';
-const config={environment:'production',enabled:true,confirmProductionWebhook:true,secret,applicationId:'19001',sellerId:'19002'};
+const config={environment:'production',enabled:true,confirmProductionWebhook:true,secret,applicationId:'19001',sellerId:'19002',orderId:id};
 function event({rid='ingress-pay190-001',ts=String(now),key=secret,body={type:'order',api_version:'v1',action:'order.processed',live_mode:true,application_id:'19001',user_id:'19002',data:{id,status:'processed',status_detail:'accredited'}}}={}){
  const signature=createHmac('sha256',key).update('id:'+id+';request-id:'+rid+';ts:'+ts+';').digest('hex');
  const raw=Buffer.from(JSON.stringify(body));

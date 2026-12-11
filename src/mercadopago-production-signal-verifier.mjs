@@ -3,7 +3,7 @@
 import {createHash,createHmac,timingSafeEqual} from 'node:crypto';
 const path='/webhooks/mercadopago/orders/production';
 const accountPattern=/^[1-9][0-9]{0,19}$/;
-const orderPattern=/^ORD[A-Za-z0-9_-]{1,77}$/;
+const orderPattern=/^ORD(?!TST)[A-Za-z0-9_-]{1,77}$/i;
 const requestPattern=/^[A-Za-z0-9_.:-]{1,128}$/;
 const matches=(v,r)=>typeof v==='string'&&r.test(v);
 const account=v=>typeof v==='string'?v:Number.isSafeInteger(v)&&v>0?String(v):null;
@@ -34,14 +34,14 @@ const sha=value=>createHash('sha256').update(value).digest('hex');
 export const productionOrdersWebhookPath=path;
 export function verifyProductionOrdersSignal(config,req,nowMs=Date.now()){
  if(!config||config.environment!=='production'||config.enabled!==true||config.confirmProductionWebhook!==true||
-  !matches(config.secret,/^[\x21-\x7e]{32,512}$/)||!matches(config.applicationId,accountPattern)||!matches(config.sellerId,accountPattern))
+  !matches(config.secret,/^[\x21-\x7e]{32,512}$/)||!matches(config.applicationId,accountPattern)||!matches(config.sellerId,accountPattern)||!matches(config.orderId,orderPattern))
   return result('configuration_blocked');
  if(!Number.isSafeInteger(nowMs)||nowMs<0||req?.method!=='POST'||typeof req.url!=='string'||req.url.length>2048||
   !req.url.startsWith(path+'?')||req.url.includes('#'))return result('request_invalid');
  const params=[...new URLSearchParams(req.url.slice(path.length+1))];
  if(params.length!==2||new Set(params.map(x=>x[0])).size!==2||!params.some(x=>x[0]==='data.id')||!params.some(x=>x[0]==='type'))return result('query_invalid');
  const orderId=params.find(x=>x[0]==='data.id')?.[1],type=params.find(x=>x[0]==='type')?.[1];
- if(type!=='order'||!matches(orderId,orderPattern))return result('query_invalid');
+ if(type!=='order'||!matches(orderId,orderPattern)||orderId!==config.orderId)return result('query_invalid');
  const requestId=singleHeader(req.rawHeaders,'x-request-id'),sig=signature(singleHeader(req.rawHeaders,'x-signature'));
  if(!matches(requestId,requestPattern)||!sig)return result('signature_headers_invalid');
  const timestamp=Number(sig.ts)*(sig.ts.length===10?1000:1);

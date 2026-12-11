@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {createHmac} from 'node:crypto';
 import {verifyProductionOrdersSignal as verify,productionOrdersWebhookPath as path} from '../src/mercadopago-production-signal-verifier.mjs';
 const now=1797000000000,secret='synthetic-pay190-production-webhook-secret-123',order='ORDFIXTUREPAY190',request='pay190-request-001';
-const config={environment:'production',enabled:true,confirmProductionWebhook:true,secret,applicationId:'19001',sellerId:'19002'};
+const config={environment:'production',enabled:true,confirmProductionWebhook:true,secret,applicationId:'19001',sellerId:'19002',orderId:order};
 const payload=()=>({type:'order',api_version:'v1',action:'order.processed',live_mode:true,application_id:'19001',user_id:'19002',data:{id:order,status:'processed',status_detail:'accredited',total_paid_amount:'99.90'}});
 function event({rid=request,id=order,ts=String(now),body=payload(),key=secret,extra=''}={}){
  const sig=createHmac('sha256',key).update('id:'+id+';request-id:'+rid+';ts:'+ts+';').digest('hex');
@@ -40,4 +40,15 @@ test('PAY190 requires production environment, live_mode, matching app/seller and
 test('PAY190 rejects non-UTF8, malformed JSON and oversized body after signature check',()=>{
  const good=event();for(const body of [Buffer.from([0xff,0xfe]),'{','x'.repeat(65537)])
   assert.equal(verify(config,{...good,body},now).signalAccepted,false);
+});
+
+test('PAY191 rejects even correctly signed other orders and known TEST prefixes',()=>{
+ const other='ORDOTHER191',testId='ORDTSTFIXTURE191';
+ for(const id of [other,testId]){
+  const p=payload();p.data.id=id;
+  assert.equal(verify(config,event({id,body:p}),now).signalAccepted,false);
+  if(id===testId)assert.equal(verify({...config,orderId:id},event({id,body:p}),now).signalAccepted,false);
+ }
+ const {orderId,...unbound}=config;
+ assert.equal(verify(unbound,event(),now).assessment,'configuration_blocked');
 });
