@@ -1,7 +1,7 @@
 // PAY173: isolated fictional journey journal. No runtime migration or provider input.
 // Every record is a simulation example, never settlement, entitlement or delivery.
 import {DatabaseSync} from 'node:sqlite';
-import {mkdtempSync,chmodSync,rmSync,mkdirSync,lstatSync,realpathSync,openSync,closeSync} from 'node:fs';
+import {mkdtempSync,chmodSync,rmSync,lstatSync,realpathSync,openSync,closeSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {createHash} from 'node:crypto';
@@ -129,6 +129,7 @@ export function openPilotMonthlyJourney({initialize=false}={}){
  const base='/var/lib/apois-pay-pilot';
  privateDirectory(base);
  const dir=join(base,'journey-examples-v1');
- if(initialize)mkdirSync(dir,{mode:0o700});
+ // The operator provisions the empty directory before entering the sandbox.
+ // Only the dedicated file is created here; existing files are never replaced.
  return openJournal(dir,{create:initialize,cleanup:false});
 }
