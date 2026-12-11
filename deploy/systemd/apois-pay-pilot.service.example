@@ -1,0 +1,44 @@
+# Candidate only. Do not install until preflight and isolation checks pass.
+[Unit]
+Description=APOIS PAY — segregated monthly driver pilot (simulation only)
+
+[Service]
+Type=simple
+User=apois-pay-pilot
+Group=apois-pay-pilot
+WorkingDirectory=/opt/apois-pay-pilot
+EnvironmentFile=/etc/apois-pay-pilot/pilot.env
+Environment=NODE_ENV=production
+Environment=PORT=3216
+Environment=APOIS_PAY_DB=/var/lib/apois-pay-pilot/pilot.sqlite
+ExecStart=/usr/local/bin/node /opt/apois-pay-pilot/src/server.mjs
+Restart=no
+UMask=0077
+StateDirectory=apois-pay-pilot
+StateDirectoryMode=0700
+PrivateNetwork=yes
+IPAddressDeny=any
+IPAddressAllow=localhost
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+ProtectHostname=yes
+RestrictSUIDSGID=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+InaccessiblePaths=/opt/apois-pay /etc/apois-pay /var/lib/apois-pay
+ReadWritePaths=/var/lib/apois-pay-pilot
+MemoryMax=384M
+CPUQuota=25%
+TasksMax=32
+LimitNOFILE=1024
+TimeoutStartSec=30
+TimeoutStopSec=15
+
+# No Install section: not enabled at boot.
