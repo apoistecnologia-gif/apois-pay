@@ -47,7 +47,37 @@ step=repeat_preflight
 bash -n "$stage/code/scripts/preflight-monthly-pilot-vps.sh"
 bash "$stage/code/scripts/preflight-monthly-pilot-vps.sh"
 step=dependencies
-(cd "$stage/code" && env -i PATH="$PATH" HOME="$stage/home" LC_ALL=C npm_config_userconfig=/dev/null npm_config_globalconfig=/dev/null npm_config_cache="$stage/npm-cache" npm_config_registry=https://registry.npmjs.org/ timeout 120s nice -n 15 /usr/local/bin/npm ci --omit=dev --ignore-scripts --no-audit --no-fund >"$stage/npm.log" 2>&1)
+# npm rejects the same path loaded as both user and global configuration.
+: >"$stage/user.npmrc"
+: >"$stage/global.npmrc"
+npm_clean(){
+ env -i PATH="$PATH" HOME="$stage/home" LC_ALL=C npm_config_userconfig="$stage/user.npmrc" npm_config_globalconfig="$stage/global.npmrc" npm_config_cache="$stage/npm-cache" npm_config_registry=https://registry.npmjs.org/ timeout 120s nice -n 15 /usr/local/bin/npm "$@"
+}
+# Test config loading before any registry operation; never print raw npm logs.
+if (cd "$stage/code" && npm_clean --version >"$stage/npm-config.log" 2>&1); then
+ echo PAY162_NPM_CONFIG_OK
+else
+ echo PAY162_NPM_CONFIG_FAILED
+ exit 1
+fi
+if (cd "$stage/code" && npm_clean ci --omit=dev --ignore-scripts --no-audit --no-fund >"$stage/npm.log" 2>&1); then
+ echo PAY162_DEPENDENCIES_OK
+else
+ rc=$?
+ case "$rc" in
+  124) reason=TIMEOUT;;
+  *) if grep -Eiq 'double-loading config' "$stage/npm.log"; then reason=CONFIG_DUPLICATE
+     elif grep -Eiq 'EAI_AGAIN|ENOTFOUND|ECONNRESET|ETIMEDOUT|ECONNREFUSED' "$stage/npm.log"; then reason=NETWORK
+     elif grep -Eiq 'CERT_|SELF_SIGNED_CERT|UNABLE_TO_VERIFY' "$stage/npm.log"; then reason=TLS
+     elif grep -Eiq 'EINTEGRITY' "$stage/npm.log"; then reason=INTEGRITY
+     elif grep -Eiq 'EACCES|EPERM|ENOSPC' "$stage/npm.log"; then reason=FILESYSTEM
+     elif grep -Eiq 'E404|ETARGET' "$stage/npm.log"; then reason=PACKAGE_UNAVAILABLE
+     else reason=UNCLASSIFIED; fi;;
+ esac
+ printf 'PAY162_NPM_FAILURE=%s\n' "$reason"
+ printf 'PAY162_NPM_EXIT=%s\n' "$rc"
+ exit "$rc"
+fi
 # Recheck capacity and collisions immediately before creating persistent resources.
 step=repeat_preflight_before_write
 bash "$stage/code/scripts/preflight-monthly-pilot-vps.sh" >/dev/null
