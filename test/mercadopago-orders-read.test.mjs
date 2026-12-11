@@ -68,3 +68,20 @@ test('monthly read distinguishes explicit paid amounts from accredited status al
  const fixture=await readMercadoPagoTestOrder(config,reply(sample()));
  assert.equal(Object.hasOwn(fixture,'paidAmountsExplicitMatch'),false);
 });
+
+
+test('monthly HML read preserves absent live_mode as unverified and rejects chargeback or malformed explicit mode',async()=>{
+ const input={partnerId:'hml-read-driver',period:'2026-12',dueDate:'2026-12-15',planId:'driver',provider:'mercadopago'};
+ const e={...expected,reference:monthlyOrdersTerms(input).external_reference},c={...config,expected:e};
+ for(const mutate of [a=>{},a=>a.live_mode=false,a=>a.transactions.chargebacks=[]]){
+  const a=sample(e,'99.90');mutate(a);const r=await readMercadoPagoMonthlyOrder(c,input,reply(a));
+  assert.equal(r.assessment,'credited_shape_only');assert.equal(r.paidAmountsExplicitMatch,true);
+  assert.equal(r.environmentVerified,false);assert.equal(r.settled,false);assert.equal(r.accessGranted,false);
+ }
+ for(const mutate of [a=>a.live_mode=true,a=>a.live_mode='false',a=>a.live_mode=null,a=>a.live_mode=0,
+  a=>a.transactions.chargebacks=[{status:'in_process'}],a=>a.transactions.chargebacks=null,a=>a.transactions.chargebacks={}]){
+  const a=sample(e,'99.90');mutate(a);const r=await readMercadoPagoMonthlyOrder(c,input,reply(a));
+  assert.equal(r.assessment,'review_required');assert.equal(r.paidAmountsExplicitMatch,false);
+  for(const k of ['environmentVerified','bankAuthenticated','productionEnabled','settled','accessGranted'])assert.equal(r[k],false);
+ }
+});

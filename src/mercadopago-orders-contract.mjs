@@ -62,7 +62,13 @@ export function inspectTestPixOrder(order,expected){
 }
 export function inspectMonthlyPixOrder(order,expected,input){
  const terms=monthlyOrdersTerms(input);
- const result=inspectPixOrderShape(expected?.reference===terms.external_reference?order:null,expected,terms.total_amount);
+ // The GET schema does not document live_mode as mandatory. Absence is not
+ // proof of TEST or production. A present malformed/live value or any
+ // chargeback makes this HML monthly shape inconclusive.
+ const explicitModeConflict=order!=null&&Object.hasOwn(order,'live_mode')&&order.live_mode!==false;
+ const tx=order?.transactions;
+ const chargebackConflict=tx!=null&&Object.hasOwn(tx,'chargebacks')&&(!Array.isArray(tx.chargebacks)||tx.chargebacks.length!==0);
+ const result=inspectPixOrderShape(expected?.reference===terms.external_reference&&!explicitModeConflict&&!chargebackConflict?order:null,expected,terms.total_amount);
  // A status label alone is not explicit evidence of the amounts paid.
  // This is a shape comparison only; it never authorizes settlement or access.
  const paidAmountsExplicitMatch=result.assessment==='credited_shape_only'&&
