@@ -1,4 +1,3 @@
-# Candidate only. Do not install until preflight and isolation checks pass.
 [Unit]
 Description=APOIS PAY — segregated monthly driver pilot (simulation only)
 
@@ -7,11 +6,8 @@ Type=simple
 User=apois-pay-pilot
 Group=apois-pay-pilot
 WorkingDirectory=/opt/apois-pay-pilot
-EnvironmentFile=/etc/apois-pay-pilot/pilot.env
-Environment=NODE_ENV=production
-Environment=PORT=3216
-Environment=APOIS_PAY_DB=/var/lib/apois-pay-pilot/pilot.sqlite
-ExecStart=/usr/local/bin/node /opt/apois-pay-pilot/src/server.mjs
+LoadCredential=operator.json:/etc/apois-pay-pilot/operator.json
+ExecStart=/usr/bin/python3 -I /opt/apois-pay-pilot/pilot-launch.py
 Restart=no
 UMask=0077
 StateDirectory=apois-pay-pilot
