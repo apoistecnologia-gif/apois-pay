@@ -33,3 +33,7 @@ A CI inicial PAY190 passou em push e PR, 5/5 jobs; Node22/24 310 testes, 276 pas
 
 ### Esclarecimento de segredo e ambiente
 O arquivo local `application-webhook-secret` guarda a assinatura da aplicação Mercado Pago, não uma chave que presumimos ser exclusiva de Produção. A documentação vincula a assinatura à aplicação; não regenerar nem rotacionar a chave para separar ambientes. O manifesto HMAC autentica apenas `data.id`, `x-request-id` e `ts`; body `live_mode`, `application_id`, `user_id`, status, valor e `external_reference` não são assinados. Esses campos são consistência, não prova de ambiente, conta ou pagamento. Antes de qualquer baixa, será necessário vincular o ID a uma obrigação interna e uma consulta independente autorizada à API de Produção que confira identidade, order, payment, BRL e valores explícitos.
+
+
+## Resultado de CI PAY190
+Push 48820689565 e PR 48820700381: success, 5/5 jobs em ambos. Node24 311 testes, 277 pass, 34 skips condicionais, 0 falhas; Node22 também success. PostgreSQL, browser HML e Supabase identity passaram. A prova Unix-socket usou HTTP sobre socket Unix e verificou que o server não abre porta TCP. O código, service/socket units e vhost continuam somente no GitHub, não instalados. Preflight PAY190 seguinte é somente leitura. A assinatura do webhook é da aplicação: manifest HMAC autentica `data.id`, `x-request-id` e `ts`; body `live_mode`, app/user IDs, status e valores não são assinados. Não inferir ambiente ou crédito do body.
