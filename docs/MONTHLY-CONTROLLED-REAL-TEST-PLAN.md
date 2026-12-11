@@ -72,3 +72,7 @@ PAY187 push48810388802/PR48810398283 success, 10/10; log Node24 150071898581 con
 
 ## PAY189 — inventário do receptor segregado
 PAY188 CI integral aprovada (10/10), 261 pass/34 skips/0 fail no Node24; quarentena fictícia validada. Criado desenho candidato docs/PRODUCTION-SIGNAL-INGRESS-PLAN.md e preflight read-only scripts/preflight-production-events-vps.sh. Socket Unix, namespace privado, vhost e estado separados, sem TCP/IP no receptor, sem acesso aos serviços/bancos antigos ou API bancária. Nome DNS, limites e permissões são propostas, não implantação. Pré-requisito: retorno categórico de inventário da VPS; depois prova de IPC/ingress, autorização de publicação específica, escopo conta/aplicação verificado e janela emissão→vínculo resolvida antes da primeira cobrança. Nenhuma URL cadastrada, não mudar TEST.
+
+
+## PAY194 — prova isolada de IPC concluída
+Titular retornou seis marcadores PAY192 OK; prova transitória de socket, usuário www-data, namespace, replay e limpeza, sem comunicação bancária. Não é prova de pagamento, ambiente real ou HTTPS público. Preparado estágio inerte do receptor definitivo, sem registro de unit, listener, configuração, segredo ou banco; CI e autorização específica para criação persistente pendentes. B ainda parcial por identidade da aplicação e modalidade real; C/D bloqueadas. Não repetir PAY126, não emitir ordem, nem salvar URL Mercado Pago.
