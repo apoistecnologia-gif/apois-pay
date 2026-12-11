@@ -17,3 +17,7 @@ Estamos integrando o Checkout Transparente via Orders API para recebimento de me
 Agradecemos referências oficiais e exemplos anonimizados. Não solicitamos uma nova transação, alteração de conta ou credencial.
 
 APOIS PAY — equipe de integração
+
+## Complemento PAY197 — correspondência de identidade
+
+Na aplicação APOIS PAY, a tela Configurações da aplicação confirma Checkout Transparente, API de Orders e integração para a própria conta. O identificador numérico presente na URL do painel é diferente do campo application_id de uma notificação Orders TEST anteriormente recebida. Esses identificadores têm a mesma semântica e devem coincidir? Se não, qual campo ou tela oficial identifica o application_id efetivamente utilizado pelas notificações e por integration_data.application_id na consulta de Orders? Qual é o procedimento oficial, sem gerar cobrança, para identificar o seller/user_id da conta recebedora e confirmar o vínculo com as credenciais de produção da aplicação? A configuração Orders e a disponibilidade de credenciais garantem habilitação Pix convencional em produção ou existe condição adicional de elegibilidade? Solicitamos esclarecimento sem alteração de credenciais/configurações, sem emissão de pedido. Identificadores específicos somente em canal privado oficial, se necessários.

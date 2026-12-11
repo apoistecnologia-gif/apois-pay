@@ -80,3 +80,7 @@ Titular retornou seis marcadores PAY192 OK; prova transitória de socket, usuár
 
 ## PAY196 — infraestrutura inerte instalada
 Titular confirmou PAY194_DORMANT_STAGE_OK e demais cinco marcadores de êxito. Estrutura independente criada, código pinado, config/state vazios, units não registradas e serviços atuais preservados. Ainda não existe receptor ativo, URL HTTPS de produção ou credencial configurada. B permanece incompleta: verificar identidade de aplicação e conta e API Orders no painel em leitura; tarifa 0,99%/na hora já conferida, existência de credenciais relatada. Não repetir instalação ou PAY126. C/D continuam bloqueadas; sem autorização de emissão ou GET real.
+
+
+## PAY197 — modalidade Orders confirmada, identidade ainda pendente
+Painel Configurações da aplicação consultado somente leitura: APOIS PAY, própria conta empresarial, Checkout Transparente, API de Orders, permissões leitura/escrita/offline marcadas. Não prova habilitação Pix real nem correspondência application_id/seller_id. Tela não esclarece a divergência histórica. Rascunho de suporte atualizado sem segredos, não enviado. Não salvar alterações, não trocar aplicação, não usar token ou consultar pedido. B parcial, C/D bloqueadas. Estrutura inerte PAY196 preservada.
