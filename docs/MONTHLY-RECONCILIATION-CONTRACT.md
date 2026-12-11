@@ -67,3 +67,7 @@ PAY140 aprovado em push48687492531 e PR48687499975. Superapp hml/vps-cartography
 
 ## Horário e canais aprovados — PAY143
 Proprietário aprovou caixa interna e push complementar, 09h Brasília e após expiração. Prévia pura PAY143 deriva candidatos por canal a partir de PAY139; 5/1/0 somente na data comercial, a partir de 09h e antes do fim; após expiração não espera 09h. Interpretação técnica sem recuperação de marcos perdidos em outros dias nesta prévia; política operacional ainda não definida. Push só em capacidade/permissão hipotéticas compatíveis e exige futuro registro interno; nenhuma entrega ou persistência de canal. Chaves distintas por canal, estáveis em replay, sem garantia de entrega. Manter acesso à caixa interna mesmo após expiração, sem alterar app nesta rodada. Sem broadcast, SMS, WhatsApp, e-mail, token ou endpoint. Integração real depende de gates, não presumir Firebase ativo.
+
+
+## Histórico por canal — PAY145
+PAY143 homologado em push48688716503/PR48688723914. Laboratório SQLite descartável registra candidatos por canal com unicidade, vínculo complementar ao primário do mesmo aviso e transações independentes. Reabertura/replay, capacidade hipotética tardia e supressões testados sem apagar história. Registro não significa envio e não autoriza push. Não houve implementação de fila, recuperação de falha externa, credencial, token, endpoint ou integração. CI pendente; os gates de confirmação financeira, identidade real, compatibilidade e homologação física continuam obrigatórios.
