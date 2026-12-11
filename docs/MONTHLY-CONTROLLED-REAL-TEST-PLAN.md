@@ -84,3 +84,7 @@ Titular confirmou PAY194_DORMANT_STAGE_OK e demais cinco marcadores de êxito. E
 
 ## PAY197 — modalidade Orders confirmada, identidade ainda pendente
 Painel Configurações da aplicação consultado somente leitura: APOIS PAY, própria conta empresarial, Checkout Transparente, API de Orders, permissões leitura/escrita/offline marcadas. Não prova habilitação Pix real nem correspondência application_id/seller_id. Tela não esclarece a divergência histórica. Rascunho de suporte atualizado sem segredos, não enviado. Não salvar alterações, não trocar aplicação, não usar token ou consultar pedido. B parcial, C/D bloqueadas. Estrutura inerte PAY196 preservada.
+
+
+## PAY198 — esclarecimento documental recebido
+Resposta orientativa trazida pelo proprietário, sem protocolo verificável, confrontada com documentação oficial atual. Pix convencional Orders suportado, sem requisito adicional específico identificado; não comprova elegibilidade real. Dados da integração indicam cabeçalho em Início como fonte do identificador; não garantem equivalência do número da URL. Notificações Orders mostram application_id, user_id, live_mode e data.id; corpo não autenticado pelo manifesto. Monitoramento em Início > Webhooks, ambiente Teste, permite abrir detalhes históricos sem reenviar. Próximo conferir cabeçalho explícito e notificação histórica do pedido existente, comparação local sem IDs publicados. Nenhum GET ou envio novo. B parcial; C/D bloqueadas. Não alterar pins por hipótese.
