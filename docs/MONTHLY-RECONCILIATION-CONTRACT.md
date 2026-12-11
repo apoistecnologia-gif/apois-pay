@@ -55,3 +55,7 @@ Proprietário aprovou marcos 5 dias, 1 dia, no vencimento e após expiração. E
 
 ## Identidade de aviso HML — PAY139
 PAY137 aprovado em push48686108244/PR48686113731. Novo previewDriverNoticeIdentity gera chave determinística por contrato fictício, destinatário fictício, instante de fim de vigência e marco aprovado. Reobservações do mesmo marco não mudam a chave, inclusive após expiração; nova vigência ou outro destinatário gera chave diferente. Não é controle persistente, entrega ou prova financeira; nenhuma autorização operacional. Antes de integrar, definir origem confiável da identidade do contrato/ciclo, canal, horário, recuperação de avisos perdidos e deduplicação durável; não presumir que chave de hash sozinha garanta entrega exatamente uma vez. Nenhuma alteração de contratos antigos ou Entregas.
+
+
+## Histórico descartável de candidatos — PAY140
+PAY139 aprovado em push48686694925/PR48686701747. Laboratório SQLite privado com unicidade e append-only, reabertura e replay, separa quatro marcos por ciclo fictício. Registro significa candidato observado, não envio. Nenhuma fila operacional ou garantia de entrega exatamente uma vez; canal, horário, tratamento de perda e fonte de identidade real ainda pendentes. Não utilizar para bloquear ou liberar motorista.
