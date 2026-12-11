@@ -85,3 +85,23 @@ test('monthly HML read preserves absent live_mode as unverified and rejects char
   for(const k of ['environmentVerified','bankAuthenticated','productionEnabled','settled','accessGranted'])assert.equal(r[k],false);
  }
 });
+
+test('PAY150 monthly HML read rejects explicitly conflicting currency without treating absence as proof',async()=>{
+ const input={partnerId:'hml-read-driver',period:'2026-12',dueDate:'2026-12-15',planId:'driver',provider:'mercadopago'};
+ const e={...expected,reference:monthlyOrdersTerms(input).external_reference},c={...config,expected:e};
+ for(const mutate of [a=>{},a=>a.currency_id='BRL',a=>a.transactions.payments[0].currency_id='BRL',a=>{a.currency_id='BRL';a.transactions.payments[0].currency_id='BRL';}]){
+  const a=sample(e,'99.90');mutate(a);const r=await readMercadoPagoMonthlyOrder(c,input,reply(a));
+  assert.equal(r.assessment,'credited_shape_only');assert.equal(r.paidAmountsExplicitMatch,true);
+  for(const k of ['environmentVerified','bankAuthenticated','settled','accessGranted'])assert.equal(r[k],false);
+ }
+ for(const invalid of ['USD','ARS','brl','',null,0,{},['BRL']])for(const level of ['order','payment']){
+  const a=sample(e,'99.90');a.currency_id='BRL';a.transactions.payments[0].currency_id='BRL';
+  (level==='order'?a:a.transactions.payments[0]).currency_id=invalid;
+  const r=await readMercadoPagoMonthlyOrder(c,input,reply(a));
+  assert.equal(r.assessment,'review_required');assert.equal(r.paidAmountsExplicitMatch,false);
+  for(const k of ['environmentVerified','bankAuthenticated','productionEnabled','settled','accessGranted'])assert.equal(r[k],false);
+ }
+ // Historical R$50 fixture projection remains unchanged.
+ const a=sample();a.currency_id='USD';const r=await readMercadoPagoTestOrder(config,reply(a));
+ assert.equal(r.assessment,'credited_shape_only');assert.equal(r.accessGranted,false);
+});

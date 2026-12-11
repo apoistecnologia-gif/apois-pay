@@ -68,7 +68,12 @@ export function inspectMonthlyPixOrder(order,expected,input){
  const explicitModeConflict=order!=null&&Object.hasOwn(order,'live_mode')&&order.live_mode!==false;
  const tx=order?.transactions;
  const chargebackConflict=tx!=null&&Object.hasOwn(tx,'chargebacks')&&(!Array.isArray(tx.chargebacks)||tx.chargebacks.length!==0);
- const result=inspectPixOrderShape(expected?.reference===terms.external_reference&&!explicitModeConflict&&!chargebackConflict?order:null,expected,terms.total_amount);
+ // GET Orders does not currently document currency_id. If an explicit
+ // currency appears, refuse any non-BRL or malformed value. Absence remains
+ // shape-only, never proof of currency or financial authority.
+ const currencyConflict=value=>value!=null&&Object.hasOwn(value,'currency_id')&&value.currency_id!=='BRL';
+ const explicitCurrencyConflict=currencyConflict(order)||(Array.isArray(tx?.payments)&&tx.payments.some(currencyConflict));
+ const result=inspectPixOrderShape(expected?.reference===terms.external_reference&&!explicitModeConflict&&!chargebackConflict&&!explicitCurrencyConflict?order:null,expected,terms.total_amount);
  // A status label alone is not explicit evidence of the amounts paid.
  // This is a shape comparison only; it never authorizes settlement or access.
  const paidAmountsExplicitMatch=result.assessment==='credited_shape_only'&&
