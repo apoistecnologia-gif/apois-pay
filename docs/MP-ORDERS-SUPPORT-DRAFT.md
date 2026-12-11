@@ -12,6 +12,8 @@ Estamos integrando o Checkout Transparente via Orders API para recebimento de me
 3. Para conciliar o valor recebido, como vincular os IDs alfanuméricos ORD/PAY aos campos SOURCE_ID e ORDER_ID do relatório Dinheiro em conta? Há suporte a registros de teste nesse relatório?
 4. Para prestação de serviço após o Pix, qual conjunto de campos e estados da consulta autenticada é recomendado para confirmar o pagamento sem aguardar a disponibilidade para saque? Como tratar a moeda quando o recurso consultado não a informa explicitamente?
 
+5. A referência de busca GET /v1/orders apresenta currency no exemplo de resposta e filtros por external_reference e período, mas a consulta individual não apresenta esse campo. Esse recurso de busca é recomendado para confirmar moeda, escopo e identidade de uma order Pix existente? O campo currency é garantido para Pix no Brasil? A descrição de invalid_credentials nas referências de consulta/busca orienta usar credenciais de produção de usuários de teste no sandbox. Qual procedimento se aplica especificamente ao Checkout Transparente Orders com Pix convencional, considerando também as credenciais de teste da aplicação?
+
 Agradecemos referências oficiais e exemplos anonimizados. Não solicitamos uma nova transação, alteração de conta ou credencial.
 
 APOIS PAY — equipe de integração
