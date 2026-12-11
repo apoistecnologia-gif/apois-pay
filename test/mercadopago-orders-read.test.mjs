@@ -105,3 +105,44 @@ test('PAY150 monthly HML read rejects explicitly conflicting currency without tr
  const a=sample();a.currency_id='USD';const r=await readMercadoPagoTestOrder(config,reply(a));
  assert.equal(r.assessment,'credited_shape_only');assert.equal(r.accessGranted,false);
 });
+
+test('PAY171 monthly HML inspector rejects conflicting currency aliases and retains missing amounts as inspection only',async()=>{
+ const input={partnerId:'hml-pay171-driver',period:'2026-12',dueDate:'2026-12-15',planId:'driver',provider:'mercadopago'};
+ const e={...expected,reference:monthlyOrdersTerms(input).external_reference},c={...config,expected:e};
+ const inspect=async a=>{
+  let calls=0;
+  const r=await readMercadoPagoMonthlyOrder(c,input,async()=>{calls++;return new Response(JSON.stringify(a));});
+  assert.equal(calls,1);
+  for(const k of ['environmentVerified','bankAuthenticated','productionEnabled','orderCreated','settled','accessGranted'])assert.equal(r[k],false);
+  return r;
+ };
+ for(const key of ['currency','currency_id'])for(const level of ['order','payment']){
+  const a=sample(e,'99.90');(level==='order'?a:a.transactions.payments[0])[key]='BRL';
+  const r=await inspect(a);assert.equal(r.assessment,'credited_shape_only');assert.equal(r.paidAmountsExplicitMatch,true);
+  for(const invalid of ['USD','ARS','brl','',null,0,{},['BRL']]){
+   const a=sample(e,'99.90');
+   const v=level==='order'?a:a.transactions.payments[0];
+   v.currency='BRL';v.currency_id='BRL';v[key]=invalid;
+   const r=await inspect(a);assert.equal(r.assessment,'review_required');assert.equal(r.paidAmountsExplicitMatch,false);
+  }
+ }
+ for(const mutate of [
+  a=>delete a.id,a=>delete a.external_reference,a=>delete a.integration_data,
+  a=>delete a.user_id,a=>delete a.transactions.payments[0].id,
+  a=>delete a.transactions.payments[0].payment_method.type,
+  a=>a.transactions.payments[0].payment_method.type='credit_card',
+  a=>a.transactions.payments.push({...a.transactions.payments[0]}),
+  a=>a.total_paid_amount='49.90',a=>a.transactions.payments[0].paid_amount='49.90',
+  a=>a.total_paid_amount='99.900',a=>a.transactions.payments[0].paid_amount=99.9
+ ]){
+  const a=sample(e,'99.90');mutate(a);const r=await inspect(a);
+  assert.equal(r.assessment,'review_required');assert.equal(r.paidAmountsExplicitMatch,false);
+ }
+ for(const mutate of [a=>delete a.total_paid_amount,a=>delete a.transactions.payments[0].paid_amount]){
+  const a=sample(e,'99.90');mutate(a);const r=await inspect(a);
+  assert.equal(r.assessment,'credited_shape_only');assert.equal(r.paidAmountsExplicitMatch,false);
+ }
+ // Historical fixture remains unchanged; this is not a payment or access decision.
+ const old=sample();old.currency='USD';
+ assert.equal((await readMercadoPagoTestOrder(config,reply(old))).assessment,'credited_shape_only');
+});
