@@ -1,0 +1,17 @@
+# Consulta técnica ao Mercado Pago — Orders Pix (PAY147)
+Estado: rascunho não enviado. Canal oficial https://www.mercadopago.com.br/developers/pt/support (acesso autenticado pode ser necessário). Não anexar segredos, QR, dados pessoais, IDs reais ou payloads ao repositório.
+
+Assunto: Conciliação de Pix na Orders API — ambiente, identidade e instante de crédito
+
+Olá, equipe de suporte técnico.
+
+Estamos integrando o Checkout Transparente via Orders API para recebimento de mensalidades de serviços próprias, por Pix convencional, sem cartão, split ou débito automático. Em homologação, a emissão e a consulta autenticada de um pedido de teste retornaram os valores esperados, com status processed/accredited. Precisamos esclarecer os seguintes pontos antes da ativação:
+
+1. Qual é a forma oficialmente suportada de confirmar o ambiente da order em GET /v1/orders/{id}, quando a resposta não contém live_mode? A segregação de credenciais no servidor, vinculação de conta/aplicação e consulta autenticada constituem a comprovação recomendada? Há campo ou endpoint adicional?
+2. Existe um timestamp oficial de aprovação/crédito de Pix na Orders API, distinto de created_date, last_updated_date e do horário da notificação? Qual a semântica e precisão desse timestamp?
+3. Para conciliar o valor recebido, como vincular os IDs alfanuméricos ORD/PAY aos campos SOURCE_ID e ORDER_ID do relatório Dinheiro em conta? Há suporte a registros de teste nesse relatório?
+4. Para prestação de serviço após o Pix, qual conjunto de campos e estados da consulta autenticada é recomendado para confirmar o pagamento sem aguardar a disponibilidade para saque? Como tratar a moeda quando o recurso consultado não a informa explicitamente?
+
+Agradecemos referências oficiais e exemplos anonimizados. Não solicitamos uma nova transação, alteração de conta ou credencial.
+
+APOIS PAY — equipe de integração
