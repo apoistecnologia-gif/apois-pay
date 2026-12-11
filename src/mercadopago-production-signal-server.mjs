@@ -1,4 +1,5 @@
 // systemd socket-activated production signal receiver. Never opens TCP.
+// Mercado Pago webhook signatures are application-scoped; do not assume a separate TEST/PROD key.
 import {createServer} from 'node:http';
 import {readFileSync,lstatSync} from 'node:fs';
 import {pathToFileURL} from 'node:url';
@@ -10,7 +11,7 @@ function privateCredential(path,{uid,gid}){
  if(!st.isFile()||st.isSymbolicLink()||st.uid!==uid||st.gid!==gid||(st.mode&0o037)!==0)throw Error('Credencial privada inválida');
  return readFileSync(path);
 }
-export function readProductionSignalConfig({configPath='/etc/apois-pay-events/production-config.json',secretPath='/etc/apois-pay-events/production-secret',uid=0,gid=process.getgid()}={}){
+export function readProductionSignalConfig({configPath='/etc/apois-pay-events/production-config.json',secretPath='/etc/apois-pay-events/application-webhook-secret',uid=0,gid=process.getgid()}={}){
  const raw=privateCredential(configPath,{uid,gid}),secretRaw=privateCredential(secretPath,{uid,gid});
  let config;try{config=JSON.parse(raw.toString('utf8'));}catch{throw Error('Configuração privada inválida');}
  if(!config||typeof config!=='object'||Array.isArray(config)||Object.keys(config).sort().join(',')!=='applicationId,confirmProductionWebhook,enabled,environment,sellerId'||
@@ -30,7 +31,7 @@ export function createProductionSignalServer({handler}={}){
  return createServer(handler);
 }
 export function startProductionSignalServer({env=process.env,pid=process.pid}={}){
- const config=readProductionSignalConfig({configPath:env.APOIS_PAY_EVENTS_CONFIG||'/etc/apois-pay-events/production-config.json',secretPath:env.APOIS_PAY_EVENTS_SECRET||'/etc/apois-pay-events/production-secret'});
+ const config=readProductionSignalConfig({configPath:env.APOIS_PAY_EVENTS_CONFIG||'/etc/apois-pay-events/production-config.json',secretPath:env.APOIS_PAY_EVENTS_SECRET||'/etc/apois-pay-events/application-webhook-secret'});
  const store=openProductionSignalStore({databasePath:'/var/lib/apois-pay-events/signals.sqlite'});
  const handler=createProductionSignalIngress({store,config});
  const server=createProductionSignalServer({handler});

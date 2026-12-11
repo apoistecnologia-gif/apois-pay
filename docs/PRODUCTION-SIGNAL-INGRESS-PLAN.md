@@ -29,3 +29,7 @@ Código preparado em src/mercadopago-production-signal-verifier.mjs, ingress, st
 
 ### Refinamento PAY190 — prova de socket Unix
 A CI inicial PAY190 passou em push e PR, 5/5 jobs; Node22/24 310 testes, 276 pass, 34 skips, zero fail. Acrescentado FileDescriptorName=ingress e teste real de HTTP sobre socket Unix (sem TCP), além de inspeção dos arquivos unit e Nginx candidate. Revisão aguarda nova CI. Nenhuma implantação.
+
+
+### Esclarecimento de segredo e ambiente
+O arquivo local `application-webhook-secret` guarda a assinatura da aplicação Mercado Pago, não uma chave que presumimos ser exclusiva de Produção. A documentação vincula a assinatura à aplicação; não regenerar nem rotacionar a chave para separar ambientes. O manifesto HMAC autentica apenas `data.id`, `x-request-id` e `ts`; body `live_mode`, `application_id`, `user_id`, status, valor e `external_reference` não são assinados. Esses campos são consistência, não prova de ambiente, conta ou pagamento. Antes de qualquer baixa, será necessário vincular o ID a uma obrigação interna e uma consulta independente autorizada à API de Produção que confira identidade, order, payment, BRL e valores explícitos.

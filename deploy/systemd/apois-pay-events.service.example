@@ -10,9 +10,9 @@ Group=apois-pay-events
 WorkingDirectory=/opt/apois-pay-events
 Environment=NODE_ENV=production
 Environment=APOIS_PAY_EVENTS_CONFIG=/etc/apois-pay-events/production-config.json
-Environment=APOIS_PAY_EVENTS_SECRET=/etc/apois-pay-events/production-secret
+Environment=APOIS_PAY_EVENTS_SECRET=/etc/apois-pay-events/application-webhook-secret
 ExecStartPre=/usr/bin/test -s /etc/apois-pay-events/production-config.json
-ExecStartPre=/usr/bin/test -s /etc/apois-pay-events/production-secret
+ExecStartPre=/usr/bin/test -s /etc/apois-pay-events/application-webhook-secret
 ExecStart=/usr/local/bin/node /opt/apois-pay-events/src/mercadopago-production-signal-server.mjs
 Restart=on-failure
 RestartSec=5
