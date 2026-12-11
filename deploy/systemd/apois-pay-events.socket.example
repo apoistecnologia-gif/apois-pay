@@ -1,0 +1,15 @@
+[Unit]
+Description=APOIS PAY — private Unix socket for Mercado Pago production signals
+
+[Socket]
+ListenStream=/run/apois-pay-events/ingress.sock
+SocketUser=apois-pay-events
+SocketGroup=www-data
+SocketMode=0660
+DirectoryMode=0755
+RemoveOnStop=yes
+Accept=no
+Service=apois-pay-events.service
+
+[Install]
+WantedBy=sockets.target
