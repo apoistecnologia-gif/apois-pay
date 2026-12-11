@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {randomUUID,randomBytes} from 'node:crypto';
+import {createDisposableMonthlyJourney} from '../monthly-journey-journal.mjs';
 if(process.env.GITHUB_ACTIONS!=='true'||process.env.RUNNER_ENVIRONMENT!=='github-hosted')throw Error('DISPOSABLE_RUNNER_REQUIRED');
 const status=JSON.parse(readFileSync(process.argv[2],'utf8'));
 const origin=new URL(status.API_URL);
@@ -70,11 +71,63 @@ async function run(){
   assert.ok([401,403].includes((await call('/rest/v1/'+table+'?driver_id=eq.'+a.driver,{method,token:a.token,body})).status),'Client write was not denied');
  }
  assert.deepEqual(await rows(a.token),[{driver_id:a.driver,contractual_fee_cents:9990}]);
+
+ // PAY179: export only display fields from the actual disposable journey.
+ // A fresh new-contract identity c avoids changing the historical legacy b.
+ const c=await user();
+ await insert('pay_identity_profiles',{id:c.profile,auth_user_id:c.id});
+ await insert('pay_identity_drivers',{id:c.driver,user_id:c.profile});
+ await insert(table,{driver_id:c.driver,contractual_fee_cents:9990,internal_evidence_ref:'hml-private-evidence-c'});
+ const journey=createDisposableMonthlyJourney();
+ const jt='pay_identity_journey_examples',nt='pay_identity_journey_notices';
+ const projected=[];
+ try{
+  for(const [u,partnerId,asOf] of [[a,'hml-pay173-auth-a','2027-02-23T12:00:00.000Z'],[c,'hml-pay173-auth-c','2027-03-01T15:00:00.000Z']]){
+   const renewal=journey.recordHypothesis({partnerId,period:'2027-01',dueDate:'2027-01-31',hypotheticalConfirmationAt:'2027-01-31T15:00:00.000Z',hypotheticalCreditAt:null,providerClockState:'unavailable_hypothetical'});
+   const obs=journey.observe({partnerId,asOf,profile:'ready',stage:'waiting',pushCompatibility:'compatible_hypothetical',pushPermission:'allowed_hypothetical'});
+   for(const v of [renewal,obs])for(const k of ['settled','bankAuthenticated','renewalApplied','accessGranted','enforcementEnabled','delivered','networkAllowed'])assert.equal(v[k],false);
+   journey.reopen();
+   const state={driver_id:u.driver,hypothetical_paid_through:renewal.proposedPaidThrough,hypothetical_as_of:asOf,hypothetical_state:obs.validity.hypotheticalEligible?'valid_example':'expired_example',scenario_only:true};
+   const notices=journey.inbox(partnerId).map(n=>({id:randomUUID(),driver_id:u.driver,kind:n.kind,observed_at:n.observed_at,scenario_only:true}));
+   assert.equal(notices.length,2);
+   projected.push({state,notices});
+   await insert(jt,state);await insert(nt,notices);
+  }
+ }finally{journey.close();}
+ const js=async(token,filter='')=>ok(await call('/rest/v1/'+jt+'?select=*'+filter,{token}),[200]);
+ const ns=async(token,filter='')=>ok(await call('/rest/v1/'+nt+'?select=*&order=observed_at.asc'+filter,{token}),[200]);
+ const normState=x=>({...x,hypothetical_paid_through:new Date(x.hypothetical_paid_through).toISOString(),hypothetical_as_of:new Date(x.hypothetical_as_of).toISOString()});
+ const normNotice=x=>({...x,observed_at:new Date(x.observed_at).toISOString()});
+ for(const [i,u,other] of [[0,a,c],[1,c,a]]){
+  assert.deepEqual((await js(u.token)).map(normState),[projected[i].state]);
+  assert.deepEqual((await ns(u.token)).map(normNotice),projected[i].notices);
+  assert.deepEqual(await js(u.token,'&driver_id=eq.'+other.driver),[]);
+  assert.deepEqual(await ns(u.token,'&driver_id=eq.'+other.driver),[]);
+ }
+ assert.equal(projected[0].state.hypothetical_state,'valid_example');
+ assert.equal(projected[1].state.hypothetical_state,'expired_example');
+ assert.equal(projected[0].notices[1].kind,'five_days_before');
+ assert.equal(projected[1].notices[1].kind,'after_expiry');
+ for(const u of [b,passenger]){
+  assert.deepEqual(await js(u.token),[]);assert.deepEqual(await ns(u.token),[]);
+ }
+ for(const t of [jt,nt]){
+  for(const token of [anon,'invalid-token'])assert.ok([401,403].includes((await call('/rest/v1/'+t,{token})).status));
+  for(const [method,body] of [['POST',t===jt?projected[0].state:{...projected[0].notices[0],id:randomUUID()}],['PATCH',{scenario_only:false}],['DELETE',undefined]]){
+   assert.ok([401,403].includes((await call('/rest/v1/'+t+'?driver_id=eq.'+a.driver,{method,token:a.token,body})).status));
+  }
+ }
+ assert.deepEqual((await js(a.token)).map(normState),[projected[0].state]);
+ assert.deepEqual((await ns(a.token)).map(normNotice),projected[0].notices);
  ok(await call('/rest/v1/pay_identity_profiles?id=eq.'+a.profile,{method:'PATCH',key:admin,body:{active:false}}),[200,204]);
  assert.deepEqual(await rows(a.token),[]);
  assert.deepEqual(await rows(b.token),[{driver_id:b.driver,contractual_fee_cents:5990}]);
  assert.deepEqual(await inboxRows(a.token),[]);
  assert.deepEqual(await inboxRows(b.token),[exampleB]);
+ assert.deepEqual(await js(a.token),[]);assert.deepEqual(await ns(a.token),[]);
+ assert.deepEqual((await js(c.token)).map(normState),[projected[1].state]);
+ assert.deepEqual((await ns(c.token)).map(normNotice),projected[1].notices);
+ console.log('PAY179_JOURNEY_PROJECTION_OWN_AUTH_OK');
  console.log('PAY156_PRIVATE_EXAMPLE_INBOX_OK');
  console.log('PAY115_AUTH_AND_OWN_DRIVER_RLS_OK');
 }
