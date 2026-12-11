@@ -86,6 +86,7 @@ jobs:
           docker exec -i "$CONTAINER_ID" psql -U apois_hml -d apois_pay_hml -v ON_ERROR_STOP=1 < db/postgres/025_ride_pix_partial_refund_guard.sql
           docker exec -i "$CONTAINER_ID" psql -U apois_hml -d apois_pay_hml -v ON_ERROR_STOP=1 < db/postgres/026_ride_pix_exception_guard.sql
           docker exec -i "$CONTAINER_ID" psql -U apois_hml -d apois_pay_hml -v ON_ERROR_STOP=1 < test/fixtures/direct-compensation-rollback.sql
+          docker exec -i "$CONTAINER_ID" psql -U apois_hml -d apois_pay_hml -v ON_ERROR_STOP=1 < test/fixtures/monthly-renewal-arithmetic-pg.sql
           docker exec -i "$CONTAINER_ID" psql -U apois_hml -d apois_pay_hml -v ON_ERROR_STOP=1 < db/postgres/smoke.sql
       - uses: actions/setup-node@v4
         with:
@@ -100,6 +101,7 @@ jobs:
           APOIS_PAY_HML_APP_PASSWORD: ci-only-app-disposable-not-a-secret
         run: |
           node --test test/postgres.test.mjs
+          node --test test/monthly-renewal-arithmetic-pg.test.mjs
           node --test test/direct-pix-compensation-pg.test.mjs
           node --test test/ride-direct-pix-pg.test.mjs
           node --test test/direct-pix-compensation-gateway.test.mjs
