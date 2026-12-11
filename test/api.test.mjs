@@ -1,0 +1,26 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {once} from 'node:events';
+import {makeServer} from '../src/server.mjs';
+import {openStore} from '../src/store.mjs';
+const token='test-only-abcdefghijklmnopqrstuvwxyz-123';
+test('API local: autenticação, cadastro, cálculo, persistência e conflitos',async t=>{
+  const store=openStore(':memory:');const server=makeServer({store,token});
+  server.listen(0,'127.0.0.1');await once(server,'listening');
+  t.after(async()=>{await new Promise(resolve=>server.close(resolve));store.close();});
+  const root='http://127.0.0.1:'+server.address().port;
+  const req=(path,method='GET',data,key)=>fetch(root+path,{method,headers:{Authorization:'Bearer '+token,...(data?{'Content-Type':'application/json'}:{}),...(key?{'Idempotency-Key':key}:{})},...(data?{body:JSON.stringify(data)}:{})});
+  assert.equal((await fetch(root+'/v1/audit')).status,401);
+  assert.equal((await fetch(root+'/health')).status,200);
+  assert.equal((await req('/v1/recipients','POST',{id:'d1',role:'driver'})).status,200);
+  const input={reference:'ride1',kind:'ride',totalCents:1500,feeCents:15,feePayerId:'d1',recipients:[{id:'d1',role:'driver',grossCents:1500}]};
+  assert.equal((await req('/v1/operations','POST',input)).status,400);
+  let r=await req('/v1/operations','POST',input,'idem1');assert.equal(r.status,201);const op=(await r.json()).operation;
+  assert.equal(op.status,'calculated_only');assert.equal(op.netCents,1485);
+  r=await req('/v1/operations','POST',input,'idem1');assert.equal(r.status,200);assert.equal((await r.json()).operation.id,op.id);
+  assert.equal((await req('/v1/operations','POST',{...input,feeCents:1},'idem1')).status,409);
+  assert.equal((await req('/v1/operations/'+op.id)).status,200);
+  assert.equal((await req('/v1/audit')).status,200);
+  assert.equal((await req('/v1/payout','POST',{})).status,404);
+});
+test('API rejeita segredo curto',()=>assert.throws(()=>makeServer({token:'short'})));

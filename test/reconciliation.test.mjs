@@ -1,0 +1,18 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {calculateSplit} from '../src/split.mjs';
+import {reconcile} from '../src/reconciliation.mjs';
+const operation={id:'op1',reference:'delivery-1',...calculateSplit({kind:'delivery',totalCents:3000,feeCents:30,feePayerId:'merchant1',recipients:[{id:'merchant1',role:'merchant',grossCents:2500},{id:'courier1',role:'courier',grossCents:500}]})};
+const evidence={provider:'simulator',providerReference:'ref1',operationReference:'delivery-1',status:'settled',currency:'BRL',grossCents:3000,feeCents:30,allocations:[{recipientId:'merchant1',netCents:2470},{recipientId:'courier1',netCents:500}]};
+test('valores correspondentes não significam evidência verificada',()=>{const r=reconcile(operation,evidence);assert.equal(r.result,'matched');assert.equal(r.evidenceTrust,'unverified');assert.equal(r.mode,'comparison_only');});
+test('referência divergente',()=>assert.equal(reconcile(operation,{...evidence,operationReference:'other'}).differences[0].code,'REFERENCE_MISMATCH'));
+test('tarifa divergente',()=>assert.equal(reconcile(operation,{...evidence,feeCents:31}).result,'divergent'));
+test('recebedor errado',()=>{const r=reconcile(operation,{...evidence,allocations:[{recipientId:'other',netCents:2470},{recipientId:'courier1',netCents:500}]});assert.ok(r.differences.some(x=>x.code==='MISSING_RECIPIENT'));assert.ok(r.differences.some(x=>x.code==='UNEXPECTED_RECIPIENT'));});
+test('parcela diferente',()=>assert.ok(reconcile(operation,{...evidence,allocations:[{recipientId:'merchant1',netCents:2469},{recipientId:'courier1',netCents:501}]}).differences.some(x=>x.code==='NET_MISMATCH')));
+test('pendência não é liquidação',()=>assert.equal(reconcile(operation,{...evidence,status:'pending',allocations:[]}).result,'pending'));
+test('estorno exige análise',()=>assert.equal(reconcile(operation,{...evidence,status:'reversed'}).result,'manual_review'));
+test('falha exige análise',()=>assert.equal(reconcile(operation,{...evidence,status:'failed'}).result,'manual_review'));
+test('duplicidade de recebedor',()=>assert.throws(()=>reconcile(operation,{...evidence,allocations:[...evidence.allocations,evidence.allocations[0]]})));
+test('centavo fracionário',()=>assert.throws(()=>reconcile(operation,{...evidence,feeCents:30.1})));
+test('operação adulterada',()=>assert.throws(()=>reconcile({...operation,netCents:3000},evidence)));
+test('inconsistência de conservação',()=>assert.ok(reconcile(operation,{...evidence,allocations:[{recipientId:'merchant1',netCents:2469},{recipientId:'courier1',netCents:500}]}).differences.some(x=>x.code==='CONSERVATION_MISMATCH')));

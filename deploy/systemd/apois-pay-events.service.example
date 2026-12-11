@@ -1,0 +1,48 @@
+[Unit]
+Description=APOIS PAY — isolated Mercado Pago production signal receiver
+After=local-fs.target
+Requires=apois-pay-events.socket
+
+[Service]
+Type=simple
+User=apois-pay-events
+Group=apois-pay-events
+WorkingDirectory=/opt/apois-pay-events
+Environment=NODE_ENV=production
+ExecStartPre=/usr/bin/test -s /etc/apois-pay-events/production-config.json
+ExecStartPre=/usr/bin/test -s /etc/apois-pay-events/application-webhook-secret
+ExecStart=/usr/local/bin/node /opt/apois-pay-events/src/mercadopago-production-signal-server.mjs
+Restart=no
+TimeoutStartSec=30
+TimeoutStopSec=15
+KillSignal=SIGTERM
+UMask=0077
+StateDirectory=apois-pay-events
+StateDirectoryMode=0700
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateNetwork=yes
+IPAddressDeny=any
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+ProtectHostname=yes
+LockPersonality=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_UNIX
+InaccessiblePaths=/opt/apois-pay /etc/apois-pay /var/lib/apois-pay /opt/apois-pay-pilot /etc/apois-pay-pilot /var/lib/apois-pay-pilot
+ReadOnlyPaths=/opt/apois-pay-events /etc/apois-pay-events
+ReadWritePaths=/var/lib/apois-pay-events
+MemoryMax=192M
+CPUQuota=15%
+TasksMax=16
+LimitNOFILE=512
+
+[Install]
+# Socket activation only; do not enable this service directly.

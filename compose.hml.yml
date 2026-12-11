@@ -1,0 +1,21 @@
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: apois_pay_hml
+      POSTGRES_USER: apois_hml
+      APOIS_PAY_HML_APP_PASSWORD: ${APOIS_PAY_HML_APP_PASSWORD:?Defina senha distinta para a API HML}
+      POSTGRES_PASSWORD: ${APOIS_PAY_HML_DB_PASSWORD:?Defina senha exclusiva de homologacao}
+    ports:
+      - "127.0.0.1:55432:5432"
+    tmpfs:
+      - /var/lib/postgresql/data
+    volumes:
+      - ./db/postgres/001_hml.sql:/docker-entrypoint-initdb.d/001_hml.sql:ro
+      - ./db/postgres/002_runtime.sql:/docker-entrypoint-initdb.d/002_runtime.sql:ro
+      - ./db/postgres/003_reports.sql:/docker-entrypoint-initdb.d/003_reports.sql:ro
+      - ./db/postgres/004_adjustments.sql:/docker-entrypoint-initdb.d/004_adjustments.sql:ro
+      - ./db/postgres/005_tariffs.sql:/docker-entrypoint-initdb.d/005_tariffs.sql:ro
+      - ./db/postgres/006_finance_review.sql:/docker-entrypoint-initdb.d/006_finance_review.sql:ro
+      - ./db/postgres/007_operators.sql:/docker-entrypoint-initdb.d/007_operators.sql:ro
+      - ./db/postgres/008_c6_journal.sql:/docker-entrypoint-initdb.d/008_c6_journal.sql:ro

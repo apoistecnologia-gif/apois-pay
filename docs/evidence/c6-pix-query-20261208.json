@@ -1,0 +1,75 @@
+{
+  "provenance": {
+    "run": 48169090065,
+    "job": 147841852626,
+    "artifact": 16221451395,
+    "artifactSha256": "228c1110cc5e71ba7681f060f24d4cc3ffbebaa3e97558c63f09d3f75286c7e2"
+  },
+  "mode": "sandbox_pix_fixture",
+  "auth": {
+    "httpStatus": 200,
+    "bankAuthenticated": true,
+    "status": "response_validated",
+    "responseBody": {
+      "access_token": "[REDACTED]",
+      "expires_in": 600,
+      "token_type": "Bearer",
+      "scope": [
+        "checkout.cancel",
+        "checkout.read",
+        "checkout.write",
+        "cob.read",
+        "cob.write",
+        "cobr.read",
+        "cobr.write",
+        "cobv.read",
+        "cobv.write",
+        "lotecobv.read",
+        "lotecobv.write",
+        "payloadlocation.read",
+        "payloadlocation.write",
+        "payloadlocationrec.write",
+        "pix.read",
+        "pix.write",
+        "rec.read",
+        "rec.write",
+        "receivable.read",
+        "recpayload.read",
+        "schedulepayments.read",
+        "schedulepayments.write",
+        "solicrec.read",
+        "solicrec.write",
+        "statement.read",
+        "webhook.read",
+        "webhook.write"
+      ],
+      "unknownScopeCount": 3,
+      "otherFields": "[REDACTED]"
+    },
+    "expectedExpiryMatches": true,
+    "expiryExampleSeconds": 600
+  },
+  "outcome": "charge_qr_validated_no_payment_initiated",
+  "items": [
+    {
+      "code": "P_01_04",
+      "status": "response_validated",
+      "httpStatus": 200,
+      "responseBody": {
+        "txidMatches": true,
+        "keyMatches": true,
+        "amountMatches": true,
+        "amount": "1.00",
+        "revisao": 0,
+        "calendario": {
+          "expiracao": 3600
+        },
+        "status": "ATIVA",
+        "pixCopiaECola": "[REDACTED]",
+        "brCodeValid": true,
+        "brCodeSha256": "498b3181fcc4b741ce0140b2642e79640c12127f9e30a9379a64912f4bc18b23",
+        "receivedCount": null
+      }
+    }
+  ]
+}

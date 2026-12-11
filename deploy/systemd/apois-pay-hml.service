@@ -1,0 +1,44 @@
+[Unit]
+Description=APOIS PAY HML — isolated loopback service
+Documentation=file:/opt/apois-pay/docs/HML-VPS-DEPLOYMENT.md
+After=network.target
+Wants=network.target
+
+[Service]
+Type=simple
+User=apois-pay
+Group=apois-pay
+WorkingDirectory=/opt/apois-pay
+EnvironmentFile=/etc/apois-pay/apois-pay.env
+Environment=NODE_ENV=production
+ExecStartPre=/usr/local/bin/node --version
+ExecStart=/usr/local/bin/node /opt/apois-pay/src/server.mjs
+Restart=on-failure
+RestartSec=5
+TimeoutStartSec=60
+TimeoutStopSec=30
+KillSignal=SIGTERM
+UMask=0077
+StateDirectory=apois-pay
+StateDirectoryMode=0750
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+ProtectHostname=true
+LockPersonality=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+ReadWritePaths=/var/lib/apois-pay
+LimitNOFILE=4096
+TasksMax=64
+
+[Install]
+WantedBy=multi-user.target

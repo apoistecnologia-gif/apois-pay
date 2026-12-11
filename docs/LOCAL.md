@@ -1,0 +1,7 @@
+# Execução local — 1.0 RC
+Node 22.13+ ou 24. npm ci --ignore-scripts, npm test. O comando npm start usa HML estrito por padrão: APOIS_PAY_HML_OPERATORS_JSON com operadores fictícios individuais e TOTP, sem token administrativo compartilhado, APOIS_PAY_REQUIRE_FINANCIAL_PROFILE=true. Gerar segredos aleatórios localmente, configurar por canal seguro, nunca no chat ou Git. Ver HML-0.9.md e HML-1.0-RC.md. O painel está em http://127.0.0.1:3215/admin. Não expor a rede.
+ 
+Somente para reproduzir fixtures legadas isoladas: APOIS_PAY_HML_MODE=legacy-fixtures e APOIS_PAY_REQUIRE_FINANCIAL_PROFILE=false, token aleatório exclusivo APOIS_PAY_API_TOKEN. Nunca usar em piloto externo. Código de testes instancia makeServer diretamente com configuração de teste. PostgreSQL usa banco apois_pay_hml, usuário restrito e migrações 001–008; compose.hml.yml é descartável (tmpfs). Worker desativado por padrão. Nenhuma operação real ou deploy.
+
+## Integração dos três serviços de laboratório
+`npm run hml:apps` executa a API PAY e os gateways HTTP dos aplicativos em portas efêmeras loopback. Cria dois bancos de origem SQLite descartáveis somente leitura, e PAY SQLite em memória. Gera credenciais e par RSA efêmeros no processo de teste; nenhum segredo precisa ser configurado ou impresso. O teste PostgreSQL é executado no job CI postgres-hml; não aponte a suíte a um banco compartilhado. JWT usa emissor/audiência fictícios e não substitui Supabase Auth, revogação nem verificação de usuário ativo.
