@@ -47,6 +47,23 @@ async function run(){
  const service=ok(await call('/rest/v1/'+table+'?select=internal_evidence_ref&driver_id=eq.'+a.driver,{key:admin}),[200]);
  assert.deepEqual(service,[{internal_evidence_ref:internalA}]);
  console.log('PAY118_OWN_ROW_INTERNAL_COLUMN_ACL_OK');
+ // PAY156: fixed illustrative display records; never created from webhook or a provider response.
+ const inbox='pay_identity_notice_examples';
+ const exampleA={id:randomUUID(),driver_id:a.driver,kind:'renewal_confirmed_example',scenario_only:true};
+ const exampleB={id:randomUUID(),driver_id:b.driver,kind:'renewal_pending_example',scenario_only:true};
+ await insert(inbox,[exampleA,exampleB]);
+ const inboxRows=async(token,filter='')=>ok(await call('/rest/v1/'+inbox+'?select=id,driver_id,kind,scenario_only'+filter,{token}),[200]);
+ assert.deepEqual(await inboxRows(a.token),[exampleA]);
+ assert.deepEqual(await inboxRows(b.token),[exampleB]);
+ assert.deepEqual(await inboxRows(a.token,'&driver_id=eq.'+b.driver),[]);
+ assert.deepEqual(await inboxRows(passenger.token),[]);
+ assert.ok([401,403].includes((await call('/rest/v1/'+inbox)).status));
+ assert.ok([401,403].includes((await call('/rest/v1/'+inbox,{token:'invalid-token'})).status));
+ for(const [method,body] of [['POST',{...exampleA,id:randomUUID()}],['PATCH',{kind:'renewal_pending_example'}],['DELETE',undefined]]){
+  assert.ok([401,403].includes((await call('/rest/v1/'+inbox+'?id=eq.'+exampleA.id,{method,token:a.token,body})).status),'Client inbox write was not denied');
+ }
+ assert.deepEqual(await inboxRows(a.token),[exampleA]);
+ assert.deepEqual(await inboxRows(b.token),[exampleB]);
  assert.ok([401,403].includes((await call('/rest/v1/'+table)).status));
  assert.ok([401,403].includes((await call('/rest/v1/'+table,{token:'invalid-token'})).status));
  for(const [method,body] of [['POST',{driver_id:a.driver,contractual_fee_cents:4990}],['PATCH',{contractual_fee_cents:4990}],['DELETE',undefined]]){
@@ -56,6 +73,9 @@ async function run(){
  ok(await call('/rest/v1/pay_identity_profiles?id=eq.'+a.profile,{method:'PATCH',key:admin,body:{active:false}}),[200,204]);
  assert.deepEqual(await rows(a.token),[]);
  assert.deepEqual(await rows(b.token),[{driver_id:b.driver,contractual_fee_cents:5990}]);
+ assert.deepEqual(await inboxRows(a.token),[]);
+ assert.deepEqual(await inboxRows(b.token),[exampleB]);
+ console.log('PAY156_PRIVATE_EXAMPLE_INBOX_OK');
  console.log('PAY115_AUTH_AND_OWN_DRIVER_RLS_OK');
 }
 run().catch(()=>{console.error('PAY115_IDENTITY_PROOF_FAILED');process.exitCode=1;});
