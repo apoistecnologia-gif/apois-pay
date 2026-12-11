@@ -67,3 +67,31 @@ test('anchored renewal respects Brasilia calendar midnight, leap year, late rese
  assert.throws(()=>p('2099-12-31T23:00:00.000Z'));
  assert.throws(()=>previewAnchoredDriverRenewal({hypotheticalConfirmedAt:'2028-01-01T03:00:00.000Z',previousPaidThrough:null,previousAnchorDay:null,settled:true}));
 });
+
+
+test('approved driver notice milestones use Brasilia dates and exact expiry, without delivery',async()=>{
+ const {approvedDriverNoticePolicy,previewApprovedDriverNotice}=await import('../src/monthly-plan-catalog.mjs');
+ const policy=approvedDriverNoticePolicy();
+ assert.deepEqual(policy.leadDays,[5,1,0]);assert.equal(policy.afterExpiry,true);assert.equal(policy.policyApproved,true);assert.equal(policy.deliveryEnabled,false);assert.equal(policy.scope,'new_driver_contracts');
+ assert.throws(()=>policy.leadDays.push(7));
+ const base={hypotheticalExpiry:'2028-03-01T02:30:00.000Z',renewalState:'pending_hypothetical',stage:'active_ride'};
+ const preview=(asOf,extra={})=>previewApprovedDriverNotice({...base,asOf,...extra});
+ for(const [instant,candidate,days] of [
+ ['2028-02-24T02:59:59.999Z',null,6],
+ ['2028-02-24T03:00:00.000Z','five_days_before',5],
+ ['2028-02-25T03:00:00.000Z',null,4],
+ ['2028-02-28T03:00:00.000Z','one_day_before',1],
+ ['2028-02-29T03:00:00.000Z','due_today',0],
+ ['2028-03-01T02:29:59.999Z','due_today',0],
+ ['2028-03-01T02:30:00.000Z','after_expiry',0],
+ ['2028-03-01T03:00:00.000Z','after_expiry',-1]
+ ]){
+  const v=preview(instant);assert.equal(v.candidate,candidate);assert.equal(v.daysUntilDue,days);assert.equal(v.localDueDate,'2028-02-29');assert.equal(v.continueExistingRide,true);
+  for(const k of ['scheduled','delivered','deliveryEnabled','bankAuthenticated','settled','accessGranted','enforcementEnabled','blockNewWork','interruptActiveWork','networkAllowed'])assert.equal(v[k],false);
+ }
+ for(const renewalState of ['renewed_hypothetical','uncertain'])for(const t of ['2028-02-24T03:00:00.000Z','2028-03-01T03:00:00.000Z'])assert.equal(preview(t,{renewalState}).candidate,null);
+ assert.equal(preview('2028-03-01T03:00:00.000Z',{stage:'offline'}).continueExistingRide,false);
+ assert.equal(preview('2027-12-27T03:00:00.000Z',{hypotheticalExpiry:'2028-01-01T15:00:00.000Z'}).candidate,'five_days_before');
+ for(const x of [{renewalState:'paid'},{stage:'invalid'},{hypotheticalExpiry:null},{accessGranted:true},{asOf:'2028-02-30T03:00:00.000Z'}])assert.throws(()=>preview('2028-02-24T03:00:00.000Z',x));
+ assert.deepEqual(preview('2028-02-24T03:00:00.000Z'),preview('2028-02-24T03:00:00.000Z'));
+});

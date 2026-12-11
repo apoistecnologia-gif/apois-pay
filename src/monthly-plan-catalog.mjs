@@ -103,3 +103,28 @@ export function previewAnchoredDriverRenewal(input){
  if(localEnd.year!==y||localEnd.month!==m||localEnd.day!==d||end<=start)throw Error('Fim de vigência inválido');
  return Object.freeze({mode:'simulation_only',term:'individual_calendar_month_anchored',calendarBasis:renewalCalendarZone,previousPaidThrough:input.previousPaidThrough,previousAnchorDay:anchor,hypotheticalConfirmedAt:input.hypotheticalConfirmedAt,proposedPeriodStart:new Date(start).toISOString(),proposedPaidThrough:new Date(end).toISOString(),proposedLocalDueDate:localEnd.date,proposedAnchorDay:nextAnchor,preservesAnniversary:keepAnchor,preservesRemainingTime:previous!==null&&previous>confirmed,bankAuthenticated:false,settled:false,accessGranted:false,enforcementEnabled:false,renewalApplied:false,networkAllowed:false});
 }
+
+
+// PAY137: owner-approved notice milestones for new driver contracts.
+ // Independent of the historical UTC query preview. No schedule, queue or delivery.
+const driverNoticeMilestones=Object.freeze([5,1,0]);
+const driverNoticePolicy=Object.freeze({version:'pay137',scope:'new_driver_contracts',calendarBasis:renewalCalendarZone,leadDays:driverNoticeMilestones,afterExpiry:true,policyApproved:true,deliveryEnabled:false,enforcementEnabled:false});
+export function approvedDriverNoticePolicy(){return driverNoticePolicy;}
+export function previewApprovedDriverNotice(input){
+ if(!input||Object.getPrototypeOf(input)!==Object.prototype||Object.keys(input).sort().join(',')!=='asOf,hypotheticalExpiry,renewalState,stage')throw Error('Cenário de aviso inválido');
+ const now=renewalInstant(input.asOf),end=renewalInstant(input.hypotheticalExpiry);
+ const localNow=renewalLocal(now),localEnd=renewalLocal(end);
+ if(!['pending_hypothetical','renewed_hypothetical','uncertain'].includes(input.renewalState)||!['offline','online','waiting','active_ride'].includes(input.stage))throw Error('Estado de aviso inválido');
+ const daysUntilDue=dateOrdinal(localEnd.date)-dateOrdinal(localNow.date);
+ const expired=now>=end;
+ let candidate=null;
+ // Uncertainty or a hypothetical completed renewal suppresses all candidates.
+ // At the actual expiry instant the post-expiry category supersedes due-day.
+ if(input.renewalState==='pending_hypothetical'){
+  if(expired)candidate='after_expiry';
+  else if(daysUntilDue===5)candidate='five_days_before';
+  else if(daysUntilDue===1)candidate='one_day_before';
+  else if(daysUntilDue===0)candidate='due_today';
+ }
+ return Object.freeze({mode:'simulation_only',policyVersion:driverNoticePolicy.version,policyApproved:true,scope:driverNoticePolicy.scope,calendarBasis:renewalCalendarZone,localDueDate:localEnd.date,localAsOfDate:localNow.date,daysUntilDue,hypotheticallyExpired:expired,candidate,continueExistingRide:input.stage==='active_ride',supportAvailable:true,historyAvailable:true,renewalAvailable:true,scheduled:false,delivered:false,deliveryEnabled:false,bankAuthenticated:false,settled:false,accessGranted:false,enforcementEnabled:false,blockNewWork:false,interruptActiveWork:false,networkAllowed:false});
+}
